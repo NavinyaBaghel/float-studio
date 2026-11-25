@@ -1,0 +1,38 @@
+@import "tailwindcss";
+@plugin "@tailwindcss/typography";
+
+/* Better Comments Extension Decorations */
+.float-comment-alert {
+  color: #f87171 !important;
+  font-weight: 600;
+}
+.float-comment-query {
+  color: #60a5fa !important;
+}
+.float-comment-todo {
+  color: #fbbf24 !important;
+  font-weight: 600;
+}
+.float-comment-highlight {
+  color: #4ade80 !important;
+}
+
+/* Bookmarks Extension Gutter Marker */
+.float-bookmark-glyph {
+  background-color: #3b82f6;
+  width: 8px !important;
+  height: 12px !important;
+  margin-left: 5px;
+  margin-top: 4px;
+  border-radius: 2px;
+  box-shadow: 0 0 6px rgba(59, 130, 246, 0.7);
+}
+
+/* GitLens Inline Blame Ghost Annotation */
+.float-gitlens-blame {
+  color: #6e7681 !important;
+  font-style: italic;
+  font-size: 11px;
+  padding-left: 24px;
+  opacity: 0.78;
+}

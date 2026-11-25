@@ -1,0 +1,42 @@
+{
+  "entities": {
+    "Project": {
+      "title": "Project",
+      "description": "A user's code project",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "The UID of the user who owns this project",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "The name of the project",
+          "maxLength": 100
+        },
+        "files": {
+          "type": "string",
+          "description": "JSON stringified FileNode array representing the workspace",
+          "maxLength": 1000000
+        },
+        "createdAt": {
+          "type": "object",
+          "description": "Firestore server timestamp"
+        },
+        "updatedAt": {
+          "type": "object",
+          "description": "Firestore server timestamp"
+        }
+      },
+      "required": ["ownerId", "name", "files", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/Project" },
+      "description": "Stores user projects"
+    }
+  }
+}

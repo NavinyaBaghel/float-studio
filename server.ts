@@ -1,0 +1,420 @@
+import http from 'http';
+import express from 'express';
+import path from 'path';
+import { createServer as createViteServer } from 'vite';
+import { setupAgentOrchestratorRoutes } from './src/server/agentOrchestrator';
+import { ModelRouter } from './src/server/providers/router';
+import { evalEngine } from './src/server/evalEngine';
+import { completionEngine } from './src/server/completionEngine';
+import { inlineEditEngine } from './src/server/inlineEditEngine';
+import { codebaseIndexer } from './src/server/indexing/codebaseIndex';
+import { workspaceFs } from './src/server/fs/workspaceFs';
+import { attachWebSocketServices } from './src/server/terminal/terminalService';
+import { gitService } from './src/server/git/gitService';
+import { bugBotService } from './src/server/git/bugBotService';
+import { mcpManager } from './src/server/mcp/mcpManager';
+import { webSearchService } from './src/server/context/webSearchService';
+import { resolveCommandApproval } from './src/server/agent/unifiedAgentLoop';
+import { codeOssService } from './src/server/codeOss/codeOssService';
+import { nodeExtensionHost } from './src/server/extHost/extensionHost';
+
+async function startServer() {
+  const app = express();
+  const PORT = 3000;
+
+  app.use(express.json({ limit: '10mb' }));
+  setupAgentOrchestratorRoutes(app);
+
+  const modelRouter = new ModelRouter();
+
+  const applyByokHeaders = (req: express.Request) => {
+    if (req.headers['x-api-key-gemini']) process.env.GEMINI_API_KEY = req.headers['x-api-key-gemini'] as string;
+    if (req.headers['x-api-key'] && !process.env.GEMINI_API_KEY) {
+      process.env.GEMINI_API_KEY = req.headers['x-api-key'] as string;
+    }
+    if (req.headers['x-api-key-openai']) process.env.OPENAI_API_KEY = req.headers['x-api-key-openai'] as string;
+    if (req.headers['x-api-key-anthropic']) process.env.ANTHROPIC_API_KEY = req.headers['x-api-key-anthropic'] as string;
+    if (req.headers['x-api-key-xai']) process.env.XAI_API_KEY = req.headers['x-api-key-xai'] as string;
+  };
+
+  // ==================== Workspace Filesystem Routes ====================
+  app.get('/api/workspace/tree', async (req, res) => {
+    try {
+      const includeContent = req.query.content !== 'false';
+      const files = await workspaceFs.buildFileTree(includeContent);
+      res.json({
+        root: workspaceFs.getRoot(),
+        projectName: workspaceFs.getProjectName(),
+        files,
+      });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message || 'Failed to read workspace tree' });
+    }
+  });
+
+  app.post('/api/workspace/open', async (req, res) => {
+    try {
+      const targetPath = req.body?.path;
+      if (!targetPath || typeof targetPath !== 'string') {
+        res.status(400).json({ error: 'Missing directory path' });
+        return;
+      }
+      const root = await workspaceFs.setRoot(targetPath);
+      await mcpManager.loadFromDisk();
+      res.json({ root, projectName: workspaceFs.getProjectName() });
+    } catch (error: any) {
+      res.status(400).json({ error: error.message || 'Failed to open directory' });
+    }
+  });
+
+  app.get('/api/workspace/file', async (req, res) => {
+    try {
+      const filePath = String(req.query.path || '');
+      const result = await workspaceFs.readFile(filePath);
+      res.json(result);
+    } catch (error: any) {
+      res.status(400).json({ error: error.message || 'Failed to read file' });
+    }
+  });
+
+  app.post('/api/workspace/file', async (req, res) => {
+    try {
+      const { path: filePath, content } = req.body || {};
+      const result = await workspaceFs.writeFile(String(filePath || ''), String(content ?? ''));
+      res.json(result);
+    } catch (error: any) {
+      res.status(400).json({ error: error.message || 'Failed to write file' });
+    }
+  });
+
+  app.post('/api/workspace/create', async (req, res) => {
+    try {
+      const { path: entryPath, type = 'file', content = '' } = req.body || {};
+      const result = await workspaceFs.createEntry(
+        String(entryPath || ''),
+        type === 'folder' ? 'folder' : 'file',
+        String(content ?? '')
+      );
+      res.json(result);
+    } catch (error: any) {
+      res.status(400).json({ error: error.message || 'Failed to create entry' });
+    }
+  });
+
+  app.delete('/api/workspace/entry', async (req, res) => {
+    try {
+      const entryPath = String(req.body?.path || req.query.path || '');
+      const result = await workspaceFs.deleteEntry(entryPath);
+      res.json(result);
+    } catch (error: any) {
+      res.status(400).json({ error: error.message || 'Failed to delete entry' });
+    }
+  });
+
+  app.post('/api/workspace/rename', async (req, res) => {
+    try {
+      const { oldPath, newPath } = req.body || {};
+      const result = await workspaceFs.renameEntry(String(oldPath || ''), String(newPath || ''));
+      res.json(result);
+    } catch (error: any) {
+      res.status(400).json({ error: error.message || 'Failed to rename entry' });
+    }
+  });
+
+  // ==================== Git & BugBot Routes ====================
+  app.get('/api/git/status', async (_req, res) => {
+    res.json(await gitService.getStatus());
+  });
+
+  app.get('/api/git/diff', async (req, res) => {
+    const file = req.query.path ? String(req.query.path) : undefined;
+    const staged = req.query.staged === 'true';
+    const diff = await gitService.getDiff(file, staged);
+    res.json({ diff });
+  });
+
+  app.post('/api/git/stage', async (req, res) => {
+    try {
+      const paths = Array.isArray(req.body?.paths) ? req.body.paths : [];
+      await gitService.stageFiles(paths);
+      res.json({ ok: true });
+    } catch (error: any) {
+      res.status(400).json({ error: error.message || 'Failed to stage files' });
+    }
+  });
+
+  app.post('/api/git/unstage', async (req, res) => {
+    try {
+      const paths = Array.isArray(req.body?.paths) ? req.body.paths : [];
+      await gitService.unstageFiles(paths);
+      res.json({ ok: true });
+    } catch (error: any) {
+      res.status(400).json({ error: error.message || 'Failed to unstage files' });
+    }
+  });
+
+  app.post('/api/git/commit', async (req, res) => {
+    try {
+      const result = await gitService.commit(String(req.body?.message || ''));
+      res.json(result);
+    } catch (error: any) {
+      res.status(400).json({ error: error.message || 'Failed to commit changes' });
+    }
+  });
+
+  app.get('/api/git/blame', async (req, res) => {
+    const filePath = String(req.query.path || '');
+    const blame = await gitService.getBlame(filePath);
+    res.json({ blame });
+  });
+
+  app.get('/api/git/log', async (req, res) => {
+    const limit = Number(req.query.limit || 15);
+    const commits = await gitService.getLog(limit);
+    res.json({ commits });
+  });
+
+  app.post('/api/git/bugbot-scan', async (req, res) => {
+    try {
+      applyByokHeaders(req);
+      const { model, targetFiles } = req.body || {};
+      const result = await bugBotService.scanWorkspace({ model, targetFiles });
+      res.json(result);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message || 'BugBot scan failed' });
+    }
+  });
+
+  // ==================== MCP Client Host Routes ====================
+  app.get('/api/mcp/servers', async (_req, res) => {
+    try {
+      const servers = await mcpManager.listServers();
+      res.json({ servers });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message || 'Failed to list MCP servers' });
+    }
+  });
+
+  app.post('/api/mcp/servers', async (req, res) => {
+    try {
+      const { name, endpoint, description, connectNow } = req.body || {};
+      if (!name || !endpoint) {
+        res.status(400).json({ error: 'Name and endpoint are required' });
+        return;
+      }
+      const server = await mcpManager.addServer({ name, endpoint, description, connectNow });
+      res.json({ server });
+    } catch (error: any) {
+      res.status(400).json({ error: error.message || 'Failed to add MCP server' });
+    }
+  });
+
+  app.post('/api/mcp/servers/:id/toggle', async (req, res) => {
+    try {
+      const server = await mcpManager.toggleServer(req.params.id);
+      res.json({ server });
+    } catch (error: any) {
+      res.status(400).json({ error: error.message || 'Failed to toggle MCP server' });
+    }
+  });
+
+  app.delete('/api/mcp/servers/:id', async (req, res) => {
+    try {
+      await mcpManager.removeServer(req.params.id);
+      res.json({ ok: true });
+    } catch (error: any) {
+      res.status(400).json({ error: error.message || 'Failed to remove MCP server' });
+    }
+  });
+
+  app.get('/api/mcp/tools', async (_req, res) => {
+    try {
+      const tools = await mcpManager.getAvailableAgentTools();
+      res.json({ tools });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message || 'Failed to list MCP tools' });
+    }
+  });
+
+  // ==================== Code - OSS & Node Extension Host Routes ====================
+  app.get('/api/code-oss/status', async (_req, res) => {
+    try {
+      res.json(await codeOssService.getStatus());
+    } catch (error: any) {
+      res.status(500).json({ error: error.message || 'Failed to inspect Code - OSS' });
+    }
+  });
+
+  app.get('/api/code-oss/exthost', async (_req, res) => {
+    try {
+      res.json(await nodeExtensionHost.getState());
+    } catch (error: any) {
+      res.status(500).json({ error: error.message || 'Failed to read Extension Host state' });
+    }
+  });
+
+  app.post('/api/code-oss/exthost/activate', (req, res) => {
+    const extensionId = String(req.body?.extensionId || '');
+    if (!extensionId) {
+      res.status(400).json({ error: 'extensionId is required' });
+      return;
+    }
+    res.json(nodeExtensionHost.activateExtension(extensionId));
+  });
+
+  // ==================== AI Routes ====================
+  app.post('/api/ai/chat', async (req, res) => {
+    try {
+      applyByokHeaders(req);
+      const { messages, model = 'gemini-3.5-flash', systemInstruction } = req.body;
+      const response = await modelRouter.generateContent({
+        model,
+        messages,
+        systemInstruction,
+      });
+      res.json({ text: response.text });
+    } catch (error: any) {
+      console.error('AI Error:', error);
+      res.status(500).json({ error: error.message || 'An error occurred during AI generation.' });
+    }
+  });
+
+  app.post('/api/ai/agent', async (req, res) => {
+    try {
+      applyByokHeaders(req);
+      const { prompt, virtualFiles, model = 'gemini-3.5-flash', autoRunCommands = false } = req.body;
+      await modelRouter.runAgentLoop(req, res, model, prompt, virtualFiles || [], { autoRunCommands });
+    } catch (error: any) {
+      console.error('Agent Endpoint Error:', error);
+      if (!res.headersSent) {
+        res.status(500).json({ error: error.message || 'An error occurred.' });
+      }
+    }
+  });
+
+  app.post('/api/ai/agent/approve', (req, res) => {
+    const { approvalId, approved } = req.body || {};
+    const ok = resolveCommandApproval(String(approvalId || ''), Boolean(approved));
+    res.json({ ok });
+  });
+
+  app.post('/api/ai/completion', async (req, res) => {
+    try {
+      const { prefix, suffix, language, filePath, model } = req.body;
+      const apiKey = req.headers['x-api-key'] as string | undefined;
+      const result = await completionEngine.complete({
+        prefix: prefix || '',
+        suffix: suffix || '',
+        language: language || 'plaintext',
+        filePath,
+        model,
+        apiKey,
+      });
+      res.json(result);
+    } catch (error: any) {
+      console.error('Completion Endpoint Error:', error);
+      res.status(500).json({ error: error.message || 'Completion failed' });
+    }
+  });
+
+  app.post('/api/ai/edit', async (req, res) => {
+    try {
+      const { fullContent, selectedText, instruction, filePath, language, model } = req.body;
+      const apiKey = req.headers['x-api-key'] as string | undefined;
+      const result = await inlineEditEngine.edit({
+        fullContent: fullContent || '',
+        selectedText: selectedText || '',
+        instruction: instruction || '',
+        filePath,
+        language: language || 'plaintext',
+        model,
+        apiKey,
+      });
+      res.json(result);
+    } catch (error: any) {
+      console.error('Inline Edit Endpoint Error:', error);
+      res.status(500).json({ error: error.message || 'Inline edit failed' });
+    }
+  });
+
+  // ==================== Semantic Index & Web Context Routes ====================
+  app.post('/api/codebase/search', async (req, res) => {
+    try {
+      applyByokHeaders(req);
+      const { virtualFiles, query, topK = 5 } = req.body;
+      const { results, mode } = await codebaseIndexer.searchSemantic(virtualFiles || [], query || '', topK);
+      res.json({ results, mode });
+    } catch (error: any) {
+      console.error('Codebase Search Error:', error);
+      res.status(500).json({ error: error.message || 'Search failed' });
+    }
+  });
+
+  app.post('/api/context/web', async (req, res) => {
+    try {
+      const query = String(req.body?.query || '');
+      const data = await webSearchService.search(query, 5);
+      res.json(data);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message || 'Web search failed' });
+    }
+  });
+
+  // ==================== Evals API Routes ====================
+  app.post('/api/evals/tasks', (req, res) => {
+    try {
+      const task = evalEngine.createTask(req.body);
+      res.json(task);
+    } catch (e: any) {
+      res.status(500).json({ error: e.message });
+    }
+  });
+
+  app.get('/api/evals/tasks', (_req, res) => {
+    res.json(evalEngine.getTasks());
+  });
+
+  app.post('/api/evals/run', async (req, res) => {
+    try {
+      const { taskId, modelId, agentId, providerId } = req.body;
+      const run = await evalEngine.runEval(taskId, modelId, agentId, providerId);
+      res.json(run);
+    } catch (e: any) {
+      res.status(500).json({ error: e.message });
+    }
+  });
+
+  app.get('/api/evals/runs', (_req, res) => {
+    res.json(evalEngine.getRuns());
+  });
+
+  app.get('/api/evals/runs/:id', (req, res) => {
+    const run = evalEngine.getRun(req.params.id);
+    if (run) res.json(run);
+    else res.status(404).json({ error: 'Not found' });
+  });
+
+  const httpServer = http.createServer(app);
+  attachWebSocketServices(httpServer);
+
+  // Vite middleware for development
+  if (process.env.NODE_ENV !== 'production') {
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distPath = path.join(process.cwd(), 'dist');
+    app.use(express.static(distPath));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(distPath, 'index.html'));
+    });
+  }
+
+  httpServer.listen(PORT, '0.0.0.0', () => {
+    console.log(`Server running on http://localhost:${PORT}`);
+  });
+}
+
+startServer();

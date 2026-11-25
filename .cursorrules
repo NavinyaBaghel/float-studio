@@ -1,0 +1,10 @@
+# Float Studio / Cursor Rules (.cursorrules)
+# https://github.com/hemarbaghel-ux/float-studio
+
+## Architecture & Code Guidelines
+- Framework: React 19 + TypeScript + Vite + Tailwind CSS v4.
+- State: Zustand store slices with clean immutable updates.
+- Code style: Modern idiomatic TypeScript, strict typing, modular components.
+- Monaco Editor: Native InlineCompletionsProvider for Cursor Tab, InlineEditWidget for Cmd+K.
+- Agents: Event-driven agent orchestration with multi-file diff cards and checkpoint rollback.
+- Security: Never hardcode secret API keys. Always use environment variables or client-side BYOK storage.

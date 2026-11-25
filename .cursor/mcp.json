@@ -1,0 +1,37 @@
+{
+  "mcpServers": {
+    "notion-mcp": {
+      "name": "Notion Workspace MCP",
+      "url": "https://mcp.notion.com/v1",
+      "enabled": false,
+      "description": "Search Notion docs, query databases, and sync specifications."
+    },
+    "slack-mcp": {
+      "name": "Slack Team Sync MCP",
+      "url": "https://mcp.slack.com/events",
+      "enabled": false,
+      "description": "Send agent completion notifications and read Slack threads."
+    },
+    "github-mcp": {
+      "name": "GitHub Repository MCP",
+      "command": "npx",
+      "args": [
+        "-y",
+        "@modelcontextprotocol/server-github"
+      ],
+      "enabled": false,
+      "description": "Manage GitHub issues, PRs, and repository files via MCP."
+    },
+    "filesystem-mcp": {
+      "name": "Workspace Filesystem MCP",
+      "command": "npx",
+      "args": [
+        "-y",
+        "@modelcontextprotocol/server-filesystem",
+        "."
+      ],
+      "enabled": false,
+      "description": "Standard MCP filesystem server scoped to the workspace."
+    }
+  }
+}

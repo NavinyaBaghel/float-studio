@@ -1,0 +1,9 @@
+id,name,role,department,salary,status
+101,Alice Johnson,Lead AI Architect,Engineering,185000,Active
+102,Bob Smith,Senior Frontend Developer,Engineering,142000,Active
+103,Catherine Davis,Product Manager,Product,155000,Active
+104,Daniel Wilson,Security Researcher,Security,168000,Active
+105,Elena Rostova,DevOps Lead,Infrastructure,160000,Active
+106,Franklin Moore,Data Scientist,Analytics,149000,Active
+107,Grace Hopper,Systems Architect,Core Platform,195000,Active
+108,Henry Ford,QA Automation Engineer,QA,125000,Active

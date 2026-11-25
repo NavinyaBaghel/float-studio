@@ -1,0 +1,13 @@
+---
+description: Float Studio Core Architecture & Component Standards
+globs: src/**/*.tsx, src/**/*.ts
+---
+
+# Float Studio Architecture Rules
+
+- **State Management**: Use Zustand stores placed in `src/store/`. Keep stores modular (`useIDEStore`, `useComposerStore`, `useExtensionsStore`, `useAgentStore`, `useEvalStore`).
+- **Styling**: Tailwind CSS with dark mode as default (`bg-[#010409]`, border `#30363D`, text `#C9D1D9`, accent `#7C3AED` purple).
+- **Editor**: Monaco Editor configured with Cursor Tab predictive autocomplete (`inlineSuggest.mode: 'subwordSmart'`).
+- **Icons**: Lucide React icons.
+- **Extensions**: Managed via `useExtensionsStore` with Open VSX compatibility and secure sandbox routing.
+- **MCP Integration**: Model Context Protocol clients connect via SSE or stdio to extend agent tool capabilities.
