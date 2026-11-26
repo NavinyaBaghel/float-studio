@@ -1,22 +1,22 @@
 # Float Studio (`float-studio`)
 
-> Production-complete AI-first Code Studio & Editor with the full Cursor feature suite, multi-model engine, Composer agent workflows, and native Monaco intelligence.
+> Production-complete AI-first Code Studio & Editor with multi-model engine, Composer agent workflows, and native Monaco intelligence.
 
 ---
 
-## ⚡ Cursor Features & Capabilities
+## ⚡ Float Features & Capabilities
 
-### 1. Cursor Tab (AI Inline Code Completion)
+### 1. Float Tab (AI Inline Code Completion)
 - **Native Ghost Text**: Integrated with Monaco's `registerInlineCompletionsProvider` to deliver ultra-low latency predictive code continuations.
 - **Keyboard Navigation**: Press `Tab` to accept suggestions, `Esc` or continue typing to dismiss.
 - **Configurable**: Toggleable on/off via the status bar or Settings.
 
-### 2. Cursor Inline Edit (`Cmd/Ctrl + K`)
-- **Floating AI Refactoring Widget**: Press `Cmd/Ctrl + K` in the editor over any line or selection.
+### 2. Float Inline Edit (`Cmd/Ctrl + K`)
+- **Float AI Refactoring Widget**: Press `Cmd/Ctrl + K` in the editor over any line or selection.
 - **Streaming Replacements**: Enter natural language instructions (e.g. *"Refactor into async/await"*, *"Add strict TypeScript types"*).
 - **Inline Diff Preview**: View additions and deletions, then press `Enter` to accept or `Esc` to reject.
 
-### 3. Cursor Composer (`Cmd/Ctrl + I`)
+### 3. Float Composer (`Cmd/Ctrl + I`)
 - **Multi-File Agent Powerhouse**: Docked or floating modal to build, refactor, and generate entire features across multiple files simultaneously.
 - **Checkpoints & Snapshots**: Automated workspace snapshots before every run with one-click `Restore Checkpoint` undo history.
 - **Live Multi-File Diff Cards**: Review syntax-highlighted diffs per file with individual `Accept` / `Reject` or global `Accept All` / `Reject All`.
