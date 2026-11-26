@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useIDEStore } from './store';
 import { useOnboardingStore } from './store/onboardingStore';
 import { useAuthStore } from './store/authStore';
@@ -11,9 +11,23 @@ import { auth } from './lib/firebase';
 import { Loader2 } from 'lucide-react';
 
 export default function App() {
-  const { projectName, hasStarted, startSession } = useIDEStore();
+  const { projectName, hasStarted, startSession, loadLocalWorkspace } = useIDEStore();
   const { hasCompletedOnboarding } = useOnboardingStore();
-  const { user, loading, setUser, setLoading } = useAuthStore();
+  const { user, loading, setUser } = useAuthStore();
+  const [restoringWorkspace, setRestoringWorkspace] = useState(
+    () =>
+      hasStarted &&
+      !projectName &&
+      typeof window !== 'undefined' &&
+      sessionStorage.getItem('float_workspace_mode') === 'local'
+  );
+
+  useEffect(() => {
+    if (!restoringWorkspace) return;
+    loadLocalWorkspace()
+      .catch(() => {})
+      .finally(() => setRestoringWorkspace(false));
+  }, [restoringWorkspace, loadLocalWorkspace]);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(
@@ -32,7 +46,7 @@ export default function App() {
     return () => unsubscribe();
   }, [setUser, hasStarted, startSession]);
 
-  if (loading) {
+  if (loading || restoringWorkspace) {
     return (
       <div className="min-h-screen bg-[#0A0A08] flex items-center justify-center">
         <Loader2 className="w-8 h-8 text-[#7C3AED] animate-spin" />

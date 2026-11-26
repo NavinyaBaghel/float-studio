@@ -48,7 +48,7 @@ export function EvalsWorkspace() {
 
       {/* Main Content Area */}
       <div className="flex-1 overflow-y-auto">
-        {activeTab === 'overview' && <EvalsOverview />}
+        {activeTab === 'overview' && <EvalsOverview onCreateEvaluation={() => setActiveTab('tasks')} />}
         {activeTab === 'tasks' && <EvalsTasks />}
         {activeTab === 'runs' && <EvalsRuns />}
         {activeTab === 'models' && <EvalsModels />}

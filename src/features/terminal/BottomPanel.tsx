@@ -17,11 +17,21 @@ import {
   Loader2,
 } from 'lucide-react';
 import { cn, flattenFileTree } from '../../lib/utils';
+import { getByokHeaders } from '../../lib/floatBrain';
 
 export function BottomPanel() {
-  const { toggleBottomPanel, terminalEntries, addTerminalEntry, files, openFile, diagnostics, workspaceMode } = useIDEStore();
+  const {
+    toggleBottomPanel,
+    terminalEntries,
+    addTerminalEntry,
+    files,
+    openFile,
+    diagnostics,
+    workspaceMode,
+    activeBottomTab: activeTab,
+    setActiveBottomTab: setActiveTab,
+  } = useIDEStore();
   const { openComposer, addMessage } = useComposerStore();
-  const [activeTab, setActiveTab] = useState<'terminal' | 'problems' | 'output'>('terminal');
 
   // Terminal state
   const [input, setInput] = useState('');
@@ -29,6 +39,7 @@ export function BottomPanel() {
   const [historyIndex, setHistoryIndex] = useState(-1);
   const [showCmdK, setShowCmdK] = useState(false);
   const [cmdKPrompt, setCmdKPrompt] = useState('');
+  const [cmdKError, setCmdKError] = useState<string | null>(null);
   const [isGeneratingCmd, setIsGeneratingCmd] = useState(false);
   const [wsConnected, setWsConnected] = useState(false);
   const [isRunning, setIsRunning] = useState(false);
@@ -162,12 +173,17 @@ export function BottomPanel() {
   const handleGenerateCommand = async () => {
     if (!cmdKPrompt.trim() || isGeneratingCmd) return;
     setIsGeneratingCmd(true);
+    setCmdKError(null);
 
     try {
       const response = await fetch('/api/ai/chat', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...getByokHeaders(),
+        },
         body: JSON.stringify({
+          model: 'gemini-4-hydrogen',
           messages: [
             {
               role: 'user',
@@ -181,14 +197,17 @@ export function BottomPanel() {
         }),
       });
 
-      const data = await response.json();
-      const generated = data.text?.trim().replace(/^`+|`+$/g, '') || 'npm test';
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !data.text) {
+        throw new Error(data.error || `AI command generation failed (HTTP ${response.status})`);
+      }
+      const generated = data.text.trim().replace(/^`+|`+$/g, '');
       setInput(generated);
       setShowCmdK(false);
       setCmdKPrompt('');
       setTimeout(() => inputRef.current?.focus(), 50);
-    } catch (err) {
-      console.error(err);
+    } catch (err: any) {
+      setCmdKError(err?.message || 'Failed to generate command.');
     } finally {
       setIsGeneratingCmd(false);
     }
@@ -199,10 +218,10 @@ export function BottomPanel() {
   const totalProblems = diagnostics.length + errorEntries.length;
 
   return (
-    <div className="h-full flex flex-col bg-[#010409] font-sans">
+    <div className="h-full flex flex-col bg-[#010409] font-sans min-w-0">
       {/* Panel Tab Header */}
-      <div className="flex items-center justify-between border-b border-[#30363D] select-none pr-3 shrink-0 h-9 bg-[#0B0E14]">
-        <div className="flex h-full">
+      <div className="flex items-center justify-between gap-2 border-b border-[#30363D] select-none pr-2 shrink-0 h-9 bg-[#0B0E14] min-w-0 overflow-x-auto">
+        <div className="flex h-full shrink-0">
           <Tab
             name="TERMINAL"
             icon={TerminalIcon}
@@ -210,7 +229,7 @@ export function BottomPanel() {
             onClick={() => setActiveTab('terminal')}
           />
           <Tab
-            name={`PROBLEMS ${totalProblems > 0 ? `(${totalProblems})` : ''}`}
+            name="PROBLEMS"
             icon={AlertCircle}
             isActive={activeTab === 'problems'}
             badge={totalProblems > 0 ? totalProblems : undefined}
@@ -224,11 +243,11 @@ export function BottomPanel() {
           />
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 shrink-0">
           {activeTab === 'terminal' && (
             <>
               <span className={cn(
-                'text-[10px] font-mono px-1.5 py-0.5 rounded border',
+                'text-[10px] font-mono px-1.5 py-0.5 rounded border whitespace-nowrap',
                 wsConnected
                   ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
                   : 'bg-red-500/10 text-red-400 border-red-500/30'
@@ -237,21 +256,27 @@ export function BottomPanel() {
               </span>
               {isRunning && (
                 <button
+                  type="button"
                   onClick={handleInterrupt}
-                  className="px-2 py-0.5 rounded text-[11px] font-mono bg-red-500/15 text-red-400 border border-red-500/30 hover:bg-red-500/25 transition-colors"
+                  className="px-2 py-0.5 rounded text-[11px] font-mono bg-red-500/15 text-red-400 border border-red-500/30 hover:bg-red-500/25 transition-colors whitespace-nowrap"
                   title="Interrupt process (Ctrl+C)"
                 >
                   Stop (Ctrl+C)
                 </button>
               )}
               <button
-                onClick={() => setShowCmdK(!showCmdK)}
-                className="flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-mono bg-purple-500/10 text-purple-400 border border-purple-500/30 hover:bg-purple-500/20 transition-colors"
+                type="button"
+                onClick={() => {
+                  setCmdKError(null);
+                  setShowCmdK(!showCmdK);
+                }}
+                className="flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-mono bg-purple-500/10 text-purple-400 border border-purple-500/30 hover:bg-purple-500/20 transition-colors whitespace-nowrap"
                 title="Generate terminal command with AI (Cmd+K)"
               >
                 <Sparkles size={11} /> Cmd+K AI
               </button>
               <button
+                type="button"
                 onClick={() => useIDEStore.setState({ terminalEntries: [] })}
                 className="p-1 text-[#8B949E] hover:text-white hover:bg-white/10 rounded transition-colors"
                 title="Clear Terminal"
@@ -262,6 +287,7 @@ export function BottomPanel() {
           )}
 
           <button
+            type="button"
             onClick={toggleBottomPanel}
             className="p-1 text-[#8B949E] hover:bg-white/10 hover:text-white rounded transition-colors"
             title="Close Panel"
@@ -273,31 +299,43 @@ export function BottomPanel() {
 
       {/* Terminal Cmd+K Floating Input */}
       {showCmdK && activeTab === 'terminal' && (
-        <div className="p-2 border-b border-[#30363D] bg-[#12171F] flex items-center gap-2 shrink-0 animate-in fade-in duration-100">
-          <Sparkles size={14} className="text-purple-400 shrink-0 ml-1" />
-          <input
-            type="text"
-            value={cmdKPrompt}
-            onChange={(e) => setCmdKPrompt(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && handleGenerateCommand()}
-            placeholder="Describe what command you want (e.g. 'Search for console.log in src', 'Run test suite')..."
-            className="flex-1 bg-transparent text-xs text-white outline-none placeholder:text-[#8B949E]"
-            autoFocus
-          />
-          <button
-            onClick={handleGenerateCommand}
-            disabled={!cmdKPrompt.trim() || isGeneratingCmd}
-            className="px-2.5 py-1 bg-purple-600 hover:bg-purple-500 text-white rounded text-xs font-medium flex items-center gap-1 transition-colors disabled:opacity-50"
-          >
-            {isGeneratingCmd ? <Loader2 size={12} className="animate-spin" /> : <ArrowRight size={12} />}
-            Generate
-          </button>
-          <button
-            onClick={() => setShowCmdK(false)}
-            className="p-1 text-[#8B949E] hover:text-white"
-          >
-            <X size={13} />
-          </button>
+        <div className="border-b border-[#30363D] bg-[#12171F] flex flex-col gap-1.5 p-2 shrink-0 animate-in fade-in duration-100">
+          <div className="flex items-center gap-2">
+            <Sparkles size={14} className="text-purple-400 shrink-0 ml-1" />
+            <input
+              type="text"
+              value={cmdKPrompt}
+              onChange={(e) => setCmdKPrompt(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') handleGenerateCommand();
+                else if (e.key === 'Escape') setShowCmdK(false);
+              }}
+              placeholder="Describe what command you want (e.g. 'Search for console.log in src', 'Run test suite')..."
+              className="flex-1 bg-transparent text-xs text-white outline-none placeholder:text-[#8B949E]"
+              autoFocus
+            />
+            <button
+              type="button"
+              onClick={handleGenerateCommand}
+              disabled={!cmdKPrompt.trim() || isGeneratingCmd}
+              className="px-2.5 py-1 bg-purple-600 hover:bg-purple-500 text-white rounded text-xs font-medium flex items-center gap-1 transition-colors disabled:opacity-50"
+            >
+              {isGeneratingCmd ? <Loader2 size={12} className="animate-spin" /> : <ArrowRight size={12} />}
+              Generate
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowCmdK(false)}
+              className="p-1 text-[#8B949E] hover:text-white"
+            >
+              <X size={13} />
+            </button>
+          </div>
+          {cmdKError && (
+            <div className="text-[11px] text-red-400 bg-red-500/10 border border-red-500/20 rounded px-2 py-1">
+              {cmdKError}
+            </div>
+          )}
         </div>
       )}
 
@@ -460,7 +498,7 @@ function Tab({
     <button
       onClick={onClick}
       className={cn(
-        'px-3.5 flex items-center gap-1.5 text-[11px] font-semibold tracking-wider transition-colors border-b-2 select-none',
+        'px-2.5 flex items-center gap-1.5 text-[11px] font-semibold tracking-wider transition-colors border-b-2 select-none whitespace-nowrap',
         isActive
           ? 'border-purple-500 bg-white/5 text-white'
           : 'border-transparent text-[#8B949E] hover:text-[#C9D1D9]'

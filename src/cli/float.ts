@@ -21,7 +21,6 @@ Usage:
   float --help                    Show this help message
 
 Options (float agent):
-  --model <id>      Model ID (default: gemini-3.5-flash)
   --apply           Automatically write proposed changes to disk
   --auto-run        Allow terminal commands without interactive confirmation
 `;
@@ -68,7 +67,6 @@ async function main() {
     const { values, positionals } = parseArgs({
       args: rawArgs.slice(1),
       options: {
-        model: { type: 'string', default: 'gemini-3.5-flash' },
         apply: { type: 'boolean', default: false },
         'auto-run': { type: 'boolean', default: false },
       },
@@ -81,14 +79,8 @@ async function main() {
       process.exit(1);
     }
 
-    const model = String(values.model || 'gemini-3.5-flash');
-    const provider: 'google' | 'openai' | 'anthropic' | 'xai' = model.includes('claude')
-      ? 'anthropic'
-      : model.includes('gpt')
-      ? 'openai'
-      : model.includes('grok')
-      ? 'xai'
-      : 'google';
+    const model = 'gemini-4-hydrogen';
+    const provider = 'google' as const;
 
     const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
 

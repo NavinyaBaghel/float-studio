@@ -104,7 +104,7 @@ export function LandingPage() {
             <a href="#" className="hover:text-white transition-colors">Models</a>
             <a href="#" className="hover:text-white transition-colors">Product</a>
             <a href="#" className="hover:text-white transition-colors">Composer</a>
-            <a href="#" className="hover:text-white transition-colors">Cursor Tab</a>
+            <a href="#" className="hover:text-white transition-colors">PieceTree &amp; Tab</a>
             <a href="#" className="hover:text-white transition-colors">Settings</a>
           </div>
         </div>
@@ -218,14 +218,14 @@ export function LandingPage() {
                       <span className="flex-1 text-center font-mono bg-[#1E1C18] py-1 rounded">http://localhost:3000</span>
                       <span>◫</span>
                     </div>
-                    <h2 className="text-2xl text-white mb-4 italic">Acme Labs</h2>
+                    <h2 className="text-2xl text-white mb-4 italic">Float Studio</h2>
                     <p className="mb-4 text-[#A1A1AA] text-base leading-relaxed">
-                      Software creation is changing. We are a group of researchers, engineers, and technologists inventing at the edge of what's useful and possible.
+                      Full-stack AI workbench built over Code - OSS with a pure-TypeScript PieceTree buffer, live V8 breakpoint inspection, and isolated worktree agents.
                     </p>
                     <p className="text-[#A1A1AA] text-base mb-6">
-                      We have much to learn, try, and build.
+                      Desktop, CLI, and MCP workflows unified in one workspace.
                     </p>
-                    <button className="px-4 py-2 bg-white/10 text-white rounded">See projects</button>
+                    <button className="px-4 py-2 bg-white/10 text-white rounded">Open workspace</button>
                  </div>
               </div>
             </div>
@@ -307,8 +307,8 @@ export function LandingPage() {
               <a href="#" className="text-[#FF5F56] text-sm font-medium flex items-center gap-1">Learn more <ArrowRight size={14} /></a>
             </div>
             <div className="bg-[#161410] border border-white/5 rounded-xl flex-1 p-6 relative overflow-hidden h-64 font-serif text-[#D4D4D4]">
-               <h4 className="text-lg text-white italic mb-2">Acme Labs</h4>
-               <p className="text-xs text-[#A1A1AA] mb-2 leading-relaxed">Software creation is changing. We are a group of researchers, engineers, and technologists inventing at the edge of what's useful and possible.</p>
+               <h4 className="text-lg text-white italic mb-2">Float Studio</h4>
+               <p className="text-xs text-[#A1A1AA] mb-2 leading-relaxed">Select any component in live preview to jump to source and refactor styles or layout props.</p>
                <div className="text-xs text-[#A1A1AA] mb-4">
                  <span className="bg-blue-500/20 text-blue-400 px-1 text-[10px] uppercase mr-1">JoinTeamLink &lt;a&gt;</span><br/>
                  <span className="border border-blue-500/50 p-0.5">Join our team →</span>
@@ -670,50 +670,50 @@ export function LandingPage() {
         </div>
       </section>
 
-      {/* Testimonials */}
+      {/* Testimonials / Core Highlights */}
       <section className="py-24 max-w-6xl mx-auto px-6 border-t border-white/5">
-        <h2 className="text-3xl font-medium tracking-tight mb-12 text-center">The new way to build software.</h2>
+        <h2 className="text-3xl font-medium tracking-tight mb-12 text-center">Engineered across every workflow.</h2>
         <div className="grid md:grid-cols-3 gap-4">
           {[
             {
-              quote: "It was night and day from one batch to another, adoption went from single digits to over 80%. It just spread like wildfire, all the best builders were using Float.",
-              name: "Diana Hu",
-              role: "General Partner, Y Combinator",
-              color: "bg-orange-500"
+              quote: "Pure-TypeScript PieceTree buffer indexing keeps edits, bookmarks, Better Comments, and inline GitLens blame responsive without external Monaco bundles.",
+              name: "PieceTree Engine",
+              role: "Zero-Monaco Editor Core",
+              color: "bg-purple-600"
             },
             {
-              quote: "My favorite enterprise AI service is Float. Every one of our engineers, some 40,000, are now assisted by AI and our productivity has gone up incredibly.",
-              name: "Jensen Huang",
-              role: "President & CEO, NVIDIA",
-              color: "bg-green-600"
+              quote: "Launch Node or TypeScript targets under --inspect-brk=0 over WebSockets, toggle gutter breakpoints with F9, and inspect live local frames inside the IDE.",
+              name: "V8 Breakpoint Debugger",
+              role: "Chrome DevTools Protocol",
+              color: "bg-emerald-600"
             },
             {
-              quote: "The best LLM applications have an autonomy slider: you control how much independence to give the AI. In Float, you can do Cmd+K for targeted edits, or let it rip with the full autonomy agentic version.",
-              name: "Andrej Karpathy",
-              role: "CEO, Eureka Labs",
-              color: "bg-blue-500"
+              quote: "Each background task boots inside an isolated .float-worktrees sandbox so your active checkout stays untouched until you inspect the diff and squash-merge.",
+              name: "Worktree Sandboxes",
+              role: "Isolated Agent Execution",
+              color: "bg-blue-600"
             },
             {
-              quote: "Float quickly grew from hundreds to thousands of extremely enthusiastic Stripe employees. We spend more on R&D and software creation than any other undertaking, and there's significant economic outcomes when making that process more efficient.",
-              name: "Patrick Collison",
-              role: "Co-Founder & CEO, Stripe",
-              color: "bg-purple-500"
+              quote: "Shallow-cloned Code - OSS v1.149.0 subsystems power 96 built-in extensions alongside a live Node Extension Host running the bundled float-agent extension.",
+              name: "Code - OSS Integration",
+              role: "Node Extension Host",
+              color: "bg-indigo-600"
             },
             {
-              quote: "The most useful AI tool that I currently pay for, hands down, is Float. It's fast, autocompletes when and where you need it to, handles brackets properly, sensible keyboard shortcuts, bring-your-own-model... everything is well put together.",
-              name: "shadcn",
-              role: "Creator of shadcn/ui",
-              color: "bg-zinc-800"
+              quote: "Review open GitHub pull requests, inspect changed file patches, and post automated BugBot security & regression reviews directly from Source Control.",
+              name: "BugBot & Pull Requests",
+              role: "GitHub PAT Review Flow",
+              color: "bg-orange-600"
             },
             {
-              quote: "It's definitely becoming more fun to be a programmer. We are at the 1% of what's possible, and it's in interactive experiences like Float where models like GPT-5 shine brightest.",
-              name: "Greg Brockman",
-              role: "President, OpenAI",
-              color: "bg-teal-500"
+              quote: "Operate from Vite web, native Electron BrowserWindow, or the standalone float CLI across .cursor/mcp.json stdio/SSE MCP tool servers.",
+              name: "Desktop, CLI & MCP",
+              role: "Unified Agent Surface",
+              color: "bg-teal-600"
             }
           ].map((t, i) => (
             <div key={i} className="bg-[#161410] border border-white/5 rounded-xl p-6 flex flex-col justify-between hover:bg-[#1E1C18] transition-colors">
-              <p className="text-[#EDEDED] text-sm leading-relaxed mb-6">"{t.quote}"</p>
+              <p className="text-[#EDEDED] text-sm leading-relaxed mb-6">{t.quote}</p>
               <div className="flex items-center gap-3">
                 <div className={`w-10 h-10 rounded-full ${t.color} flex items-center justify-center font-bold text-white text-xs`}>
                   {t.name.charAt(0)}
@@ -826,9 +826,9 @@ export function LandingPage() {
           </div>
           <div className="flex flex-col gap-4">
             {[
-              { title: "Introducing Grok 4.5", desc: "Our most intelligent model and the first we've built for more than software engineering.", date: "Research · Jul 8, 2026" },
-              { title: "Build from anywhere with Float for iOS", desc: "Float is available as a native iOS app on your phone, now in public beta.", date: "Product · Jun 29, 2026" },
-              { title: "Direct agents with visual prompts in Design Mode", desc: "Point, draw, or narrate UI changes in the browser while agents edit the code underneath.", date: "Product · Jun 5, 2026" }
+              { title: "Live V8 Inspector Debugging", desc: "Attach breakpoints with F9, inspect live frames and local variables over CDP, and forward paused runtime state to Float AI.", date: "Debugger · Jul 2026" },
+              { title: "Isolated Git Worktree Agents", desc: "Execute multi-file agent tasks inside isolated .float-worktrees branches with side-by-side diff inspection before merging.", date: "Agents · Aug 2026" },
+              { title: "Standalone float CLI & Electron Shell", desc: "Switch seamlessly between native desktop folders, terminal agent loops, and BugBot PR reviews from any repo.", date: "Platform · Sep 2026" }
             ].map((post, i) => (
               <div key={i} className="bg-[#161410] border border-white/5 rounded-xl p-6 hover:bg-[#1E1C18] transition-colors cursor-pointer">
                 <h4 className="text-white font-medium text-lg mb-2">{post.title}</h4>
@@ -844,10 +844,10 @@ export function LandingPage() {
           <h3 className="text-xl font-medium text-white mb-6">Changelog</h3>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
             {[
-              { date: "Sep 2, 2026", title: "Self-hosted machines" },
-              { date: "Aug 27, 2026", title: "Start from scratch, without a repo" },
-              { date: "Aug 19, 2026", title: "Cloud Agents and Float Harness Improvements" },
-              { date: "Aug 17, 2026", title: "Origin Code Hosting" }
+              { date: "Nov 2026", title: "TypeScript LSP diagnostics, hover & F12" },
+              { date: "Nov 2026", title: "Electron Desktop & Code-OSS ExtHost" },
+              { date: "Nov 2026", title: "GitHub Pull Requests & BugBot Review" },
+              { date: "Oct 2026", title: "Pure-TypeScript PieceTree Buffer" }
             ].map((log, i) => (
               <div key={i} className="bg-[#161410] border border-white/5 rounded-xl p-6 hover:bg-[#1E1C18] transition-colors cursor-pointer">
                 <div className="text-xs text-[#A1A1AA] mb-2">{log.date}</div>
@@ -905,13 +905,13 @@ export function LandingPage() {
             <a href="#" className="text-[#A1A1AA] hover:text-white transition-colors">Students</a>
             <a href="#" className="text-[#A1A1AA] hover:text-white transition-colors">Brand</a>
             <a href="#" className="text-[#A1A1AA] hover:text-white transition-colors">Future</a>
-            <a href="#" className="text-[#A1A1AA] hover:text-white transition-colors">Anysphere</a>
+            <a href="#" className="text-[#A1A1AA] hover:text-white transition-colors">Float Studio</a>
           </div>
           <div className="flex flex-col gap-4">
             <h4 className="text-white mb-2">Legal</h4>
             <a href="#" className="text-[#A1A1AA] hover:text-white transition-colors">Terms of Service</a>
             <a href="#" className="text-[#A1A1AA] hover:text-white transition-colors">Acceptable Use Policy</a>
-            <a href="#" className="text-[#A1A1AA] hover:text-white transition-colors">Grok Bot Terms</a>
+            <a href="#" className="text-[#A1A1AA] hover:text-white transition-colors">BugBot Terms</a>
             <a href="#" className="text-[#A1A1AA] hover:text-white transition-colors">Privacy Policy</a>
             <a href="#" className="text-[#A1A1AA] hover:text-white transition-colors">Data Use</a>
             <a href="#" className="text-[#A1A1AA] hover:text-white transition-colors">Security</a>
@@ -924,7 +924,7 @@ export function LandingPage() {
           </div>
         </div>
         <div className="max-w-6xl mx-auto flex flex-col md:flex-row justify-between items-center text-xs text-[#A1A1AA] gap-4">
-          <div>© 2026 Anysphere, Inc. <span className="mx-2">✓</span> SOC 2 | ISO27001 | ISO42001 | AIUC-1 Certified</div>
+          <div>© 2026 Float Studio · Local-first AI software workbench</div>
           <div className="flex items-center gap-6">
              <div className="flex gap-4">
                <button className="hover:text-white transition-colors">💻</button>

@@ -13,7 +13,7 @@ export function AgentsOverview() {
     <div className="p-8 max-w-6xl mx-auto flex flex-col gap-8">
       <h1 className="text-2xl font-semibold text-white">Agent Command Center</h1>
       
-      <div className="grid grid-cols-4 gap-4">
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-4">
         <StatCard icon={Network} label="Active Agents" value={activeTasks.length} color="text-blue-400" />
         <StatCard icon={Clock} label="Queued Tasks" value={queuedTasks.length} color="text-yellow-400" />
         <StatCard icon={CheckCircle} label="Completed Today" value={completedTasks.length} color="text-green-400" />

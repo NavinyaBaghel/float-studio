@@ -10,7 +10,8 @@ export function ActivityBar() {
     leftSidebarOpen, toggleLeftSidebar,
     activeSidebarView, setActiveSidebarView,
     rightSidebarOpen, toggleRightSidebar,
-    bottomPanelOpen, toggleBottomPanel
+    bottomPanelOpen, toggleBottomPanel,
+    setSettingsOpen,
   } = useIDEStore();
   const { isOpen: composerOpen, toggleComposer } = useComposerStore();
 
@@ -104,7 +105,7 @@ export function ActivityBar() {
         <ActivityIcon 
           icon={Settings} 
           isActive={false} 
-          onClick={() => document.dispatchEvent(new Event('open-settings'))} 
+          onClick={() => setSettingsOpen(true)} 
           title="Settings" 
         />
       </div>
@@ -115,6 +116,7 @@ export function ActivityBar() {
 function ActivityIcon({ icon: Icon, isActive, onClick, title }: { icon: any, isActive: boolean, onClick: () => void, title: string }) {
   return (
     <button
+      type="button"
       onClick={onClick}
       title={title}
       className={cn(

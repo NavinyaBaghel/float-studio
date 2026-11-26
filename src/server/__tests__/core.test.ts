@@ -13,6 +13,7 @@ import { PieceTreeBuffer } from '../../features/editor/PieceTreeBuffer';
 import { DebugService } from '../debug/debugService';
 import { AgentOrchestrator } from '../agentOrchestrator';
 import { workspaceFs } from '../fs/workspaceFs';
+import { TsLspService } from '../lsp/tsLspService';
 
 test('WorkspaceFS rejects path traversal, encoded %2e%2e, and protected files', async () => {
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'float-fs-test-'));
@@ -167,6 +168,46 @@ test('AgentOrchestrator creates isolated worktree/sandbox and cleans it up clean
     });
   }
   await assert.rejects(() => fs.stat(wt.worktreePath));
+});
+
+test('TsLspService reports semantic diagnostics, quick info hover, and definitions', async () => {
+  const lsp = new TsLspService();
+  const relPath = 'src/lib/utils.ts';
+  const sample = [
+    'export function addNums(a: number, b: number): number {',
+    '  return a + b;',
+    '}',
+    'const bad: number = "not_a_number";',
+    'const sum = addNums(1, 2);',
+  ].join('\n');
+
+  const diags = await lsp.getDiagnostics(relPath, sample);
+  assert.ok(diags.some((d) => d.line === 4 && d.severity === 'error'));
+
+  const info = await lsp.getQuickInfo(relPath, 5, 15, sample);
+  assert.ok(info && info.display.includes('addNums'));
+
+  const def = await lsp.getDefinition(relPath, 5, 15, sample);
+  assert.ok(def && def.filePath === relPath && def.line === 1);
+});
+
+test('AgentOrchestrator ingests remote webhook runner events cleanly', async () => {
+  const orchestrator = new AgentOrchestrator();
+  const task = orchestrator.createTask({
+    name: 'Cloud Webhook Test',
+    description: 'Check cloud ingestion',
+    runnerMode: 'cloud',
+  });
+  await new Promise((r) => setTimeout(r, 25));
+  const updated = orchestrator.ingestWebhookEvent(task.id, {
+    status: 'COMPLETED',
+    progress: 100,
+    summary: 'Applied remote patch',
+    diff: '+ export const ok = true;',
+  });
+  assert.equal(updated.status, 'COMPLETED');
+  assert.equal(updated.summary, 'Applied remote patch');
+  assert.equal(updated.diff, '+ export const ok = true;');
 });
 
 after(async () => {

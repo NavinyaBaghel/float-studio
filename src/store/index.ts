@@ -43,7 +43,10 @@ interface IDEState {
   // Tabs & Editor
   openTabs: OpenTab[];
   activeFileId: string | null;
+  targetJump: { fileId: string; line: number; column: number; ts: number } | null;
   openFile: (id: string) => void;
+  jumpToLocation: (fileIdOrPath: string, line: number, column?: number) => void;
+  clearTargetJump: () => void;
   closeTab: (id: string) => void;
   setActiveFile: (id: string) => void;
   markTabModified: (id: string, modified: boolean) => void;
@@ -55,6 +58,10 @@ interface IDEState {
   activeSidebarView: 'explorer' | 'search' | 'git' | 'debug' | 'extensions';
   rightSidebarOpen: boolean;
   bottomPanelOpen: boolean;
+  activeBottomTab: 'terminal' | 'problems' | 'output';
+  setActiveBottomTab: (tab: 'terminal' | 'problems' | 'output') => void;
+  settingsOpen: boolean;
+  setSettingsOpen: (open: boolean) => void;
   toggleLeftSidebar: () => void;
   setActiveSidebarView: (view: 'explorer' | 'search' | 'git' | 'debug' | 'extensions') => void;
   toggleRightSidebar: () => void;
@@ -102,8 +109,11 @@ const findFile = (nodes: FileNode[], id: string): FileNode | null => {
 };
 
 export const useIDEStore = create<IDEState>((set, get) => ({
-  hasStarted: false,
-  startSession: () => set({ hasStarted: true }),
+  hasStarted: typeof window !== 'undefined' && sessionStorage.getItem('float_has_started') === '1',
+  startSession: () => {
+    if (typeof window !== 'undefined') sessionStorage.setItem('float_has_started', '1');
+    set({ hasStarted: true });
+  },
   workspaceMode: 'virtual',
   workspaceRoot: null,
   projectId: null,
@@ -118,6 +128,10 @@ export const useIDEStore = create<IDEState>((set, get) => ({
   })),
   setProject: (name, files, projectId) => {
     const id = projectId || uuidv4();
+    if (typeof window !== 'undefined') {
+      sessionStorage.setItem('float_has_started', '1');
+      sessionStorage.setItem('float_workspace_mode', 'virtual');
+    }
     set({ projectName: name, files, openTabs: [], activeFileId: null, projectId: id, workspaceMode: 'virtual', workspaceRoot: null });
     if (!projectId) {
        get().saveProject();
@@ -140,6 +154,10 @@ export const useIDEStore = create<IDEState>((set, get) => ({
       const res = await fetch('/api/workspace/tree');
       if (!res.ok) throw new Error('Failed to load workspace tree');
       const data = await res.json();
+      if (typeof window !== 'undefined') {
+        sessionStorage.setItem('float_has_started', '1');
+        sessionStorage.setItem('float_workspace_mode', 'local');
+      }
       set({
         workspaceMode: 'local',
         workspaceRoot: data.root,
@@ -301,7 +319,29 @@ export const useIDEStore = create<IDEState>((set, get) => ({
 
   openTabs: [],
   activeFileId: null,
-  
+  targetJump: null,
+
+  clearTargetJump: () => set({ targetJump: null }),
+
+  jumpToLocation: (fileIdOrPath, line, column = 1) => {
+    const state = get();
+    const norm = fileIdOrPath.replace(/\\/g, '/');
+    const findByPath = (nodes: FileNode[]): FileNode | null => {
+      for (const n of nodes) {
+        if (n.id === fileIdOrPath || n.id === norm || n.path === norm) return n;
+        if (n.children) {
+          const hit = findByPath(n.children);
+          if (hit) return hit;
+        }
+      }
+      return null;
+    };
+    const hit = findByPath(state.files);
+    const targetId = hit?.id || norm;
+    set({ activeWorkspace: 'code', targetJump: { fileId: targetId, line, column, ts: Date.now() } });
+    get().openFile(targetId);
+  },
+
   openFile: (id) => {
     const state = get();
     const file = findFile(state.files, id);
@@ -353,6 +393,10 @@ export const useIDEStore = create<IDEState>((set, get) => ({
   activeSidebarView: 'explorer',
   rightSidebarOpen: true,
   bottomPanelOpen: true,
+  activeBottomTab: 'terminal',
+  setActiveBottomTab: (tab) => set({ activeBottomTab: tab, bottomPanelOpen: true }),
+  settingsOpen: false,
+  setSettingsOpen: (open) => set({ settingsOpen: open }),
   toggleLeftSidebar: () => set(state => ({ leftSidebarOpen: !state.leftSidebarOpen })),
   setActiveSidebarView: (view) => set({ activeSidebarView: view, leftSidebarOpen: true }),
   toggleRightSidebar: () => set(state => ({ rightSidebarOpen: !state.rightSidebarOpen })),
@@ -360,8 +404,8 @@ export const useIDEStore = create<IDEState>((set, get) => ({
 
   aiMessages: [],
   aiContext: [],
-  aiModel: 'gemini-3.5-flash',
-  setAiModel: (model) => set({ aiModel: model }),
+  aiModel: 'gemini-4-hydrogen',
+  setAiModel: () => set({ aiModel: 'gemini-4-hydrogen' }),
   
   addAiMessage: (msg) => set((state) => ({
     aiMessages: [...state.aiMessages, { ...msg, id: msg.id || uuidv4(), timestamp: Date.now() }]

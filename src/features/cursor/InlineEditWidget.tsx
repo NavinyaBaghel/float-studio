@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Sparkles, Check, X, ArrowRight, Loader2, RotateCcw } from 'lucide-react';
-import { useIDEStore } from '../../store';
 import { cn } from '../../lib/utils';
+import { getByokHeaders } from '../../lib/floatBrain';
 
 export interface InlineEditSelection {
   startLine: number;
@@ -29,8 +29,8 @@ export function InlineEditWidget({
   const [instruction, setInstruction] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [proposedText, setProposedText] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
-  const { aiModel } = useIDEStore();
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -39,28 +39,31 @@ export function InlineEditWidget({
   const handleGenerate = async () => {
     if (!instruction.trim() || isLoading) return;
     setIsLoading(true);
+    setErrorMsg(null);
 
     try {
       const response = await fetch('/api/ai/edit', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'x-api-key': localStorage.getItem('float_byok_gemini') || '',
+          ...getByokHeaders(),
         },
         body: JSON.stringify({
           fullContent,
           selectedText: selection.text,
           instruction: instruction.trim(),
           filePath: fileName,
-          model: aiModel,
+          model: 'gemini-4-hydrogen',
         }),
       });
 
-      if (!response.ok) throw new Error('Edit request failed');
-      const data = await response.json();
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(data.error || `Edit request failed (HTTP ${response.status})`);
+      }
       setProposedText(data.replacement);
-    } catch (err) {
-      console.error(err);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Inline edit request failed.');
     } finally {
       setIsLoading(false);
     }
@@ -103,7 +106,7 @@ export function InlineEditWidget({
         </div>
 
         <div className="flex items-center gap-2 text-[#8B949E]">
-          <span className="font-mono text-[10px] bg-white/5 px-1.5 py-0.5 rounded">{aiModel}</span>
+          <span className="font-mono text-[10px] bg-white/5 px-1.5 py-0.5 rounded">Gemini 4 Hydrogen</span>
           <button
             onClick={onReject}
             className="p-1 hover:text-white hover:bg-white/10 rounded transition-colors"
@@ -152,6 +155,13 @@ export function InlineEditWidget({
           )}
         </button>
       </div>
+
+      {/* Error message */}
+      {errorMsg && (
+        <div className="text-[11px] text-red-400 bg-red-500/10 border border-red-500/30 rounded-lg px-2.5 py-1.5">
+          {errorMsg}
+        </div>
+      )}
 
       {/* Diff / Proposed Preview if generated */}
       {proposedText !== null && (

@@ -73,12 +73,13 @@ export function StatusBar() {
         </button>
 
         <button
+          type="button"
           className={cn(
             'flex items-center gap-1.5 cursor-pointer transition-colors',
             errorCount > 0 ? 'text-red-400 font-semibold' : 'hover:text-white'
           )}
-          onClick={() => useIDEStore.getState().toggleBottomPanel()}
-          title="Toggle Problems & Terminal"
+          onClick={() => useIDEStore.getState().setActiveBottomTab('problems')}
+          title="View Problems Panel"
         >
           <AlertCircle size={11} className={errorCount > 0 ? 'text-red-400' : 'text-[#8B949E]'} />
           <span>{errorCount}</span>
@@ -118,14 +119,15 @@ export function StatusBar() {
 
       {/* Right Items */}
       <div className="flex items-center gap-3 font-mono text-[10px]">
-        <div
-          onClick={() => document.dispatchEvent(new Event('open-settings'))}
+        <button
+          type="button"
+          onClick={() => useIDEStore.getState().setSettingsOpen(true)}
           className="flex items-center gap-1 text-purple-400 hover:text-purple-300 cursor-pointer bg-purple-950/40 px-1.5 py-0.5 rounded border border-purple-800/40 transition-colors"
-          title="Click to change model or configure API keys"
+          title="Click to configure Gemini API key"
         >
           <Cpu size={10} />
-          <span>{aiModel}</span>
-        </div>
+          <span>Gemini 4 Hydrogen</span>
+        </button>
 
         <span className="hidden sm:inline">{getLanguageName(activeFile?.path)}</span>
         <span className="hidden md:inline">UTF-8</span>

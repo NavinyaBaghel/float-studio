@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { EvalTask, EvalRun, EvaluationSnapshot } from '../types/evals';
+import { getByokHeaders } from '../lib/floatBrain';
 
 interface EvalState {
   tasks: EvalTask[];
@@ -47,11 +48,18 @@ export const useEvalStore = create<EvalState>((set, get) => ({
   
   runEval: async (taskId, modelId, agentId, providerId) => {
     try {
-      await fetch('/api/evals/run', {
+      const res = await fetch('/api/evals/run', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ taskId, modelId, agentId, providerId })
+        headers: {
+          'Content-Type': 'application/json',
+          ...getByokHeaders(),
+        },
+        body: JSON.stringify({ taskId, modelId: 'gemini-4-hydrogen', agentId, providerId: providerId || 'google' })
       });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        console.error('Eval run returned error:', data.error || res.status);
+      }
       await get().fetchRuns();
     } catch(e) { console.error('Failed to run eval', e); }
   }

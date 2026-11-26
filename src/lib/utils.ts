@@ -17,3 +17,4 @@ export function flattenFileTree(files: FileNode[], prefix = ''): { path: string;
   }
   return result;
 }
+

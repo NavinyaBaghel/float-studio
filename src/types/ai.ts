@@ -1,4 +1,4 @@
-export type ProviderId = 'google' | 'openai' | 'anthropic' | 'xai' | 'cursor' | 'auto';
+export type ProviderId = 'google';
 export type ModelStatus = 'AVAILABLE' | 'NOT_CONFIGURED' | 'DISABLED' | 'ERROR';
 
 export interface ModelCapability {

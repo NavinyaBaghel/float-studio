@@ -13,8 +13,28 @@
     "start": "node dist/server.cjs",
     "cli": "tsx src/cli/float.ts",
     "desktop": "npm run build && electron .",
+    "dist:win": "npm run build && electron-builder --win",
+    "dist:dir": "npm run build && electron-builder --win --dir",
+    "test": "node -e \"const{spawnSync}=require('child_process');const r=spawnSync('npx',['tsx','--test','src/server/__tests__/core.test.ts'],{stdio:'inherit',shell:true,env:{...process.env,FLOAT_NO_WATCH:'1'}});process.exit(r.status??1)\"",
     "clean": "rm -rf dist",
     "lint": "tsc --noEmit"
+  },
+  "build": {
+    "appId": "com.floatstudio.ide",
+    "productName": "Float Studio",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "public/**/*",
+      "package.json",
+      "!code-oss/**",
+      "!release/**"
+    ],
+    "win": {
+      "target": "nsis"
+    }
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
@@ -36,6 +56,7 @@
     "react-resizable-panels": "^4.12.3",
     "remark-gfm": "^4.0.1",
     "tailwind-merge": "^3.6.0",
+    "typescript": "~5.8.2",
     "uuid": "^14.0.2",
     "vite": "^6.2.3",
     "ws": "^8.23.0",
@@ -47,10 +68,10 @@
     "@types/uuid": "^11.0.0",
     "autoprefixer": "^10.4.21",
     "electron": "^45.5.0",
+    "electron-builder": "^26.18.0",
     "esbuild": "^0.25.0",
     "tailwindcss": "^4.1.14",
     "tsx": "^4.21.0",
-    "typescript": "~5.8.2",
     "vite": "^6.2.3"
   }
 }

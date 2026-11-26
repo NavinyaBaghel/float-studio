@@ -18,6 +18,7 @@ import {
   GitMerge,
 } from 'lucide-react';
 import { flattenFileTree, cn } from '../../lib/utils';
+import { getByokHeaders } from '../../lib/floatBrain';
 
 interface GitFileStatus {
   path: string;
@@ -148,6 +149,7 @@ export function GitPanel() {
   const handleGenerateCommitMessage = async () => {
     if (isGenerating) return;
     setIsGenerating(true);
+    setCommitError(null);
 
     let diffSnippet = '';
     if (workspaceMode === 'local' && isRepo) {
@@ -170,9 +172,12 @@ export function GitPanel() {
     try {
       const response = await fetch('/api/ai/chat', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...getByokHeaders(),
+        },
         body: JSON.stringify({
-          model: aiModel,
+          model: 'gemini-4-hydrogen',
           messages: [
             {
               role: 'user',
@@ -186,12 +191,14 @@ export function GitPanel() {
         }),
       });
 
-      const data = await response.json();
-      const message =
-        data.text?.trim().replace(/^`+|`+$/g, '') || 'feat: update project codebase and workflows';
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !data.text) {
+        throw new Error(data.error || `AI commit generation failed (HTTP ${response.status})`);
+      }
+      const message = data.text.trim().replace(/^`+|`+$/g, '');
       setCommitMessage(message);
-    } catch {
-      setCommitMessage('feat: update workspace implementation');
+    } catch (err: any) {
+      setCommitError(err?.message || 'Could not generate commit message.');
     } finally {
       setIsGenerating(false);
     }
@@ -310,9 +317,12 @@ export function GitPanel() {
         .join('\n\n');
       const res = await fetch('/api/ai/chat', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...getByokHeaders(),
+        },
         body: JSON.stringify({
-          model: aiModel,
+          model: 'gemini-4-hydrogen',
           messages: [
             {
               role: 'user',
@@ -587,24 +597,28 @@ export function GitPanel() {
 
         {/* Commit Input Box */}
         <div className="flex flex-col gap-2">
-          <div className="relative">
-            <textarea
-              value={commitMessage}
-              onChange={(e) => setCommitMessage(e.target.value)}
-              placeholder="Commit message..."
-              rows={3}
-              className="w-full bg-[#0D1117] border border-[#30363D] rounded-lg p-2.5 text-xs text-white placeholder:text-[#8B949E] outline-none focus:border-purple-500 transition-colors resize-none"
-            />
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-[#8B949E]">
+              Commit Message
+            </span>
             <button
+              type="button"
               onClick={handleGenerateCommitMessage}
               disabled={isGenerating}
-              className="absolute right-2 bottom-3 flex items-center gap-1 px-2 py-1 rounded bg-purple-500/10 hover:bg-purple-500/20 text-purple-300 text-[10px] font-medium border border-purple-500/30 transition-colors disabled:opacity-50"
-              title="Generate commit message with AI"
+              className="flex items-center gap-1 px-2 py-0.5 rounded bg-purple-500/10 hover:bg-purple-500/20 text-purple-300 text-[10px] font-medium border border-purple-500/30 transition-colors disabled:opacity-50"
+              title="Generate commit message with Gemini 4 Hydrogen"
             >
               {isGenerating ? <Loader2 size={11} className="animate-spin" /> : <Sparkles size={11} />}
               AI Msg
             </button>
           </div>
+          <textarea
+            value={commitMessage}
+            onChange={(e) => setCommitMessage(e.target.value)}
+            placeholder="Commit message..."
+            rows={3}
+            className="w-full bg-[#0D1117] border border-[#30363D] rounded-lg p-2.5 text-xs text-white placeholder:text-[#8B949E] outline-none focus:border-purple-500 transition-colors resize-none"
+          />
 
           {commitError && (
             <div className="text-[11px] text-red-400 bg-red-500/10 border border-red-500/20 rounded px-2 py-1">

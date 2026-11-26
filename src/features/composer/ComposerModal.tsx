@@ -54,9 +54,20 @@ export function ComposerModal() {
     rejectAllChanges,
   } = useComposerStore();
 
-  const { files, activeFileId, openTabs, terminalEntries, diagnostics, aiModel, setAiModel, settings, updateSettings } = useIDEStore();
+  const { files, activeFileId, openTabs, terminalEntries, diagnostics, settings, updateSettings } = useIDEStore();
   const [input, setInput] = useState('');
   const [isPlanMode, setIsPlanMode] = useState(false);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isGenerating) {
+        closeComposer();
+      }
+    };
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, [isOpen, isGenerating, closeComposer]);
   const [contextTags, setContextTags] = useState<ContextTag[]>([]);
   const [showMentionPopup, setShowMentionPopup] = useState(false);
   const [mentionFilter, setMentionFilter] = useState('');
@@ -174,12 +185,13 @@ export function ComposerModal() {
     try {
       let events: any[] = [];
       let finalContent = '';
+      let streamError = '';
       let receivedChangeSet: ChangeSet | null = null;
 
       await streamAgentExecution({
         prompt: fullPrompt,
         virtualFiles,
-        model: aiModel,
+        model: 'gemini-4-hydrogen',
         autoRunCommands: Boolean(settings.autoRunTerminalCommands),
         callbacks: {
           onEvent: (ev) => {
@@ -188,13 +200,21 @@ export function ComposerModal() {
           onApprovalRequired: (payload) => {
             setPendingApproval(payload);
           },
+          onError: (err) => {
+            streamError = err.message || 'Composer request failed.';
+          },
           onResult: (res) => {
             setPendingApproval(null);
+            if (res.error) streamError = res.error;
             if (res.text) finalContent = res.text;
             if (res.changeSet) receivedChangeSet = res.changeSet;
           },
         },
       });
+
+      if (streamError) {
+        throw new Error(streamError);
+      }
 
       addMessage({
         role: 'model',
@@ -300,18 +320,11 @@ export function ComposerModal() {
             Checkpoints ({checkpoints.length})
           </button>
 
-          {/* Model Switcher */}
-          <select
-            value={aiModel}
-            onChange={(e) => setAiModel(e.target.value)}
-            className="bg-[#161B22] border border-[#30363D] rounded-md px-2 py-1 text-xs text-[#C9D1D9] outline-none"
-          >
-            <option value="gemini-3.5-flash">Gemini 3.5 Flash</option>
-            <option value="gemini-3.1-pro-preview">Gemini 3.1 Pro</option>
-            <option value="claude-3.7-opus">Claude 3.7 Sonnet</option>
-            <option value="gpt-4o">GPT-4o</option>
-            <option value="grok-3-latest">Grok 3</option>
-          </select>
+          {/* Fixed Model Indicator */}
+          <div className="bg-[#161B22] border border-[#30363D] rounded-md px-2.5 py-1 text-xs text-[#C9D1D9] flex items-center gap-1.5">
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+            <span>Gemini 4 Hydrogen</span>
+          </div>
 
           {/* Dock / Undock */}
           <button

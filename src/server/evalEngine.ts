@@ -1,6 +1,8 @@
-import fs from 'fs';
-import path from 'path';
 import { v4 as uuidv4 } from 'uuid';
+import { FLOAT_MODEL_ID } from './providers/base';
+import { runHeadlessAgentLoop } from './agent/unifiedAgentLoop';
+import { runCommandCaptured } from './terminal/terminalService';
+import { workspaceFs } from './fs/workspaceFs';
 
 export interface EvalTask {
   id: string;
@@ -35,10 +37,6 @@ export interface EvalRun {
 class EvalEngine {
   private tasks: EvalTask[] = [];
   private runs: EvalRun[] = [];
-  
-  constructor() {
-    // Basic in-memory store
-  }
 
   createTask(task: Omit<EvalTask, 'id' | 'createdAt'>) {
     const newTask = { ...task, id: uuidv4(), createdAt: Date.now() };
@@ -50,88 +48,82 @@ class EvalEngine {
     return this.tasks;
   }
 
-  async runEval(taskId: string, modelId: string, agentId: string, providerId: string) {
+  async runEval(taskId: string, _modelId?: string, agentId = 'main-agent', _providerId = 'google', apiKey?: string) {
+    const task = this.tasks.find((t) => t.id === taskId);
     const run: EvalRun = {
       id: uuidv4(),
       taskId,
-      modelId,
+      modelId: FLOAT_MODEL_ID,
+      providerId: 'google',
       agentId,
-      providerId,
       snapshotId: 'snap-' + uuidv4(),
       status: 'Running',
       startedAt: Date.now(),
-      activity: [{ type: 'info', message: 'Evaluation started' }]
+      activity: [{ type: 'info', message: `Evaluation started with ${FLOAT_MODEL_ID}` }],
     };
     this.runs.push(run);
 
-    // Simulate async evaluation process in background
     setTimeout(() => {
-      const task = this.tasks.find(t => t.id === taskId);
-      this.executeRun(run.id, task);
+      void this.executeRun(run.id, task, apiKey);
     }, 0);
 
     return run;
   }
 
-  private async executeRun(runId: string, task?: EvalTask) {
-    const run = this.runs.find(r => r.id === runId);
+  private async executeRun(runId: string, task?: EvalTask, apiKey?: string) {
+    const run = this.runs.find((r) => r.id === runId);
     if (!run) return;
 
     try {
-      run.activity?.push({ type: 'info', message: 'Loading snapshot...' });
-      await new Promise(r => setTimeout(r, 500));
-      
-      run.activity?.push({ type: 'info', message: 'Sending prompt to model ' + run.modelId });
-      await new Promise(r => setTimeout(r, 1500)); // Simulate LLM latency
-      
-      run.activity?.push({ type: 'info', message: 'Validating result using ' + (task?.validationMethod || 'Tests') });
-      await new Promise(r => setTimeout(r, 800));
+      if (!task) {
+        throw new Error(`Evaluation task "${run.taskId}" not found.`);
+      }
 
-      // Calculate pseudo-realistic score based on model capabilities
-      // (Normally this would actually run tests and diff the patch)
-      let baseScore = 70;
-      if (run.modelId.includes('pro') || run.modelId.includes('gpt-4')) baseScore += 20;
-      if (run.modelId.includes('flash')) baseScore += 10;
-      
-      // Random variance
-      const score = Math.min(100, Math.max(0, baseScore + Math.floor(Math.random() * 15 - 5)));
-      
-      const isSuccess = score >= 80;
+      run.activity?.push({ type: 'info', message: `Dispatching prompt to ${FLOAT_MODEL_ID}...` });
 
-      run.status = isSuccess ? 'Completed' : 'Failed';
+      const result = await runHeadlessAgentLoop({
+        provider: 'google',
+        model: FLOAT_MODEL_ID,
+        prompt: `${task.prompt}\n\nExpected behavior: ${task.expectedBehavior || 'Accurate engineering output.'}`,
+        apiKey,
+        autoRunCommands: false,
+        onEvent: (ev) => {
+          run.activity?.push({ type: 'info', message: ev.message || ev.type });
+        },
+      });
+
+      run.activity?.push({ type: 'info', message: `Running workspace validation (${task.validationMethod || 'Lint/TSC'})...` });
+      const tscCheck = await runCommandCaptured('npx tsc --noEmit', workspaceFs.getRoot(), 30000);
+      const passedTsc = tscCheck.exitCode === 0;
+      const hasOutput = Boolean(result.text?.trim() || result.changeSet?.changes?.length);
+
+      const score = passedTsc && hasOutput ? 100 : hasOutput ? 65 : 0;
+      run.status = score >= 80 ? 'Completed' : 'Failed';
       run.score = score;
       run.completedAt = Date.now();
-      run.duration = (run.completedAt - run.startedAt) / 1000;
-      
-      // Fake metrics
+      run.duration = Number(((run.completedAt - run.startedAt) / 1000).toFixed(2));
       run.metrics = {
-        taskCompletion: score > 60 ? 100 : 50,
-        testsPassed: score > 80 ? 100 : 80,
-        buildPassed: score > 50 ? 100 : 0,
-        typeErrors: score > 90 ? 0 : 2,
+        taskCompletion: hasOutput ? 100 : 0,
+        buildPassed: passedTsc ? 100 : 0,
+        typeErrors: passedTsc ? 0 : 1,
         latency: run.duration,
-        tokenUsage: {
-          input: Math.floor(Math.random() * 500) + 100,
-          output: Math.floor(Math.random() * 300) + 50,
-        }
       };
-      
-      if (!isSuccess) {
-         run.errors = ['Validation failed: Some tests did not pass.'];
+      if (!passedTsc) {
+        run.errors = [tscCheck.stderr || tscCheck.stdout || 'TypeScript check failed'];
       }
-      
-      run.activity?.push({ type: 'success', message: 'Evaluation ' + run.status });
-
+      run.activity?.push({ type: 'success', message: `Evaluation ${run.status} (Score: ${score})` });
     } catch (err: any) {
       run.status = 'Failed';
-      run.errors = [err.message];
+      run.score = 0;
+      run.errors = [err?.message || 'Evaluation execution failed'];
       run.completedAt = Date.now();
-      run.duration = (run.completedAt - run.startedAt) / 1000;
+      run.duration = Number(((run.completedAt - run.startedAt) / 1000).toFixed(2));
+      run.activity?.push({ type: 'error', message: err?.message || 'Evaluation failed' });
     }
   }
 
   getRun(id: string) {
-    return this.runs.find(r => r.id === id);
+    return this.runs.find((r) => r.id === id);
   }
 
   getRuns() {

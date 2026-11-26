@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import { GoogleGenAI } from '@google/genai';
+import { resolveGeminiApiKey } from '../providers/gemini';
 
 export interface CodeChunk {
   filePath: string;
@@ -102,58 +103,37 @@ export class CodebaseIndexer {
       .slice(0, topK);
   }
 
-  private async embedTexts(texts: string[]): Promise<number[][] | null> {
-    const geminiKey = process.env.GEMINI_API_KEY;
-    if (geminiKey && geminiKey !== 'MY_GEMINI_API_KEY') {
-      try {
-        const ai = new GoogleGenAI({ apiKey: geminiKey });
-        const vectors: number[][] = [];
-        for (const text of texts) {
-          const resp = await ai.models.embedContent({
-            model: 'text-embedding-004',
-            contents: text.slice(0, 4000),
-          });
-          const vec = resp.embeddings?.[0]?.values;
-          if (!vec) return null;
-          vectors.push(vec);
-        }
-        return vectors;
-      } catch {
-        // Fallback below
-      }
+  private async embedTexts(texts: string[], apiKey?: string): Promise<number[][] | null> {
+    let geminiKey: string;
+    try {
+      geminiKey = resolveGeminiApiKey(apiKey);
+    } catch {
+      return null;
     }
 
-    const openaiKey = process.env.OPENAI_API_KEY;
-    if (openaiKey) {
-      try {
-        const res = await fetch('https://api.openai.com/v1/embeddings', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${openaiKey}`,
-          },
-          body: JSON.stringify({
-            model: 'text-embedding-3-small',
-            input: texts.map((t) => t.slice(0, 4000)),
-          }),
+    try {
+      const ai = new GoogleGenAI({ apiKey: geminiKey });
+      const vectors: number[][] = [];
+      for (const text of texts) {
+        const resp = await ai.models.embedContent({
+          model: 'text-embedding-004',
+          contents: text.slice(0, 4000),
         });
-        if (res.ok) {
-          const data: any = await res.json();
-          return (data.data || []).map((d: any) => d.embedding);
-        }
-      } catch {
-        // Fallback to lexical
+        const vec = resp.embeddings?.[0]?.values;
+        if (!vec) return null;
+        vectors.push(vec);
       }
+      return vectors;
+    } catch {
+      return null;
     }
-
-    return null;
   }
 
   /**
    * Hybrid Semantic Search: computes & caches vector embeddings for top lexical candidates
    * and fuses cosine similarity with lexical relevance.
    */
-  async searchSemantic(files: VirtualFile[], query: string, topK = 6): Promise<{
+  async searchSemantic(files: VirtualFile[], query: string, topK = 6, apiKey?: string): Promise<{
     results: CodeChunk[];
     mode: 'hybrid-vector' | 'lexical';
   }> {
@@ -168,7 +148,7 @@ export class CodebaseIndexer {
 
     // Check which candidates need embedding
     const missing = candidates.filter((c) => c.hash && !this.embeddingCache.has(c.hash));
-    const queryVecArr = await this.embedTexts([query]);
+    const queryVecArr = await this.embedTexts([query], apiKey);
 
     if (!queryVecArr || queryVecArr.length === 0) {
       return {
@@ -181,7 +161,7 @@ export class CodebaseIndexer {
 
     if (missing.length > 0) {
       const batch = missing.slice(0, 20);
-      const vecs = await this.embedTexts(batch.map((c) => `File: ${c.filePath}\n${c.content}`));
+      const vecs = await this.embedTexts(batch.map((c) => `File: ${c.filePath}\n${c.content}`), apiKey);
       if (vecs) {
         batch.forEach((c, idx) => {
           if (c.hash && vecs[idx]) {

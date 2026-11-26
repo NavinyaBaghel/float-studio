@@ -1,6 +1,7 @@
 import { gitService } from './gitService';
 import { workspaceFs } from '../fs/workspaceFs';
-import { ModelRouter } from '../providers/router';
+import { FLOAT_MODEL_ID, ModelRouter } from '../providers/router';
+import { resolveGeminiApiKey } from '../providers/gemini';
 
 export interface BugBotFinding {
   id: string;
@@ -15,7 +16,7 @@ export interface BugBotFinding {
 export class BugBotService {
   private modelRouter = new ModelRouter();
 
-  async scanWorkspace(options?: { model?: string; targetFiles?: string[] }): Promise<{
+  async scanWorkspace(options?: { model?: string; targetFiles?: string[]; apiKey?: string }): Promise<{
     findings: BugBotFinding[];
     scannedScope: string;
   }> {
@@ -55,13 +56,9 @@ export class BugBotService {
       return { findings: [], scannedScope: 'empty workspace' };
     }
 
-    // Attempt LLM-powered review if an API key is configured
-    const hasKey =
-      (process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY') ||
-      process.env.OPENAI_API_KEY ||
-      process.env.ANTHROPIC_API_KEY;
+    const apiKey = resolveGeminiApiKey(options?.apiKey);
 
-    if (hasKey) {
+    if (apiKey) {
       try {
         const prompt = `You are BugBot, an automated security, correctness, and performance code reviewer.
 Inspect the following code/diff carefully and return ONLY a valid JSON array (no markdown fences) of real issues found.
@@ -79,7 +76,8 @@ Return [] if there are no genuine issues. Do not invent non-existent files or li
 ${analysisTarget}`;
 
         const res = await this.modelRouter.generateContent({
-          model: options?.model || 'gemini-3.5-flash',
+          model: FLOAT_MODEL_ID,
+          apiKey,
           messages: [{ role: 'user', parts: [{ text: prompt }] }],
         });
 

@@ -28,17 +28,13 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
   const [rulesText, setRulesText] = useState('');
   const [rulesSaved, setRulesSaved] = useState(false);
 
-  // BYOK API Keys State
-  const [keys, setKeys] = useState({
-    gemini: '',
-    openai: '',
-    anthropic: '',
-    xai: '',
-    deepseek: '',
-    github: '',
-    ollamaUrl: '',
-  });
+  // BYOK Gemini & GitHub State
+  const [geminiKey, setGeminiKey] = useState('');
+  const [githubToken, setGithubToken] = useState('');
   const [keysSaved, setKeysSaved] = useState(false);
+  const [testStatus, setTestStatus] = useState<{ state: 'idle' | 'testing' | 'ok' | 'error'; message?: string }>({
+    state: 'idle',
+  });
 
   useEffect(() => {
     // Load rules
@@ -54,17 +50,21 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
 - Security: Never expose secret keys in client-side code.`
     );
 
-    // Load API Keys from localStorage
-    setKeys({
-      gemini: localStorage.getItem('float_byok_gemini') || '',
-      openai: localStorage.getItem('float_byok_openai') || '',
-      anthropic: localStorage.getItem('float_byok_anthropic') || '',
-      xai: localStorage.getItem('float_byok_xai') || '',
-      deepseek: localStorage.getItem('float_byok_deepseek') || '',
-      github: localStorage.getItem('float_byok_github') || '',
-      ollamaUrl: localStorage.getItem('float_byok_ollama_url') || 'http://localhost:11434',
-    });
+    // Load Gemini Key & GitHub PAT from localStorage (purge deprecated provider keys)
+    setGeminiKey(localStorage.getItem('float_byok_gemini') || '');
+    setGithubToken(localStorage.getItem('float_byok_github') || '');
+    ['openai', 'anthropic', 'xai', 'deepseek', 'ollama_url'].forEach((k) =>
+      localStorage.removeItem(`float_byok_${k}`)
+    );
   }, [files]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
 
   const handleSaveRules = () => {
     const flat = flattenFileTree(files);
@@ -86,16 +86,40 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
   };
 
   const handleSaveKeys = () => {
-    localStorage.setItem('float_byok_gemini', keys.gemini.trim());
-    localStorage.setItem('float_byok_openai', keys.openai.trim());
-    localStorage.setItem('float_byok_anthropic', keys.anthropic.trim());
-    localStorage.setItem('float_byok_xai', keys.xai.trim());
-    localStorage.setItem('float_byok_deepseek', keys.deepseek.trim());
-    localStorage.setItem('float_byok_github', keys.github.trim());
-    localStorage.setItem('float_byok_ollama_url', keys.ollamaUrl.trim());
+    const trimmedGemini = geminiKey.trim();
+    const trimmedGithub = githubToken.trim();
+    if (trimmedGemini) localStorage.setItem('float_byok_gemini', trimmedGemini);
+    else localStorage.removeItem('float_byok_gemini');
+
+    if (trimmedGithub) localStorage.setItem('float_byok_github', trimmedGithub);
+    else localStorage.removeItem('float_byok_github');
 
     setKeysSaved(true);
     setTimeout(() => setKeysSaved(false), 2000);
+  };
+
+  const handleTestGeminiKey = async () => {
+    setTestStatus({ state: 'testing', message: 'Verifying key against Gemini API...' });
+    try {
+      const res = await fetch('/api/ai/test-key', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ apiKey: geminiKey.trim() || undefined }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        setTestStatus({ state: 'error', message: data.error || `HTTP ${res.status}` });
+        return;
+      }
+      setTestStatus({
+        state: 'ok',
+        message: data.modelAvailable
+          ? 'Connected: Gemini 4 Hydrogen is available.'
+          : 'API key valid (using server/key fallback).',
+      });
+    } catch (err: any) {
+      setTestStatus({ state: 'error', message: err?.message || 'Connection test failed.' });
+    }
   };
 
   return (
@@ -274,64 +298,60 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
           {activeTab === 'api-keys' && (
             <div className="space-y-4 max-w-xl">
               <div>
-                <h3 className="text-sm font-semibold text-white">Bring Your Own Key (BYOK)</h3>
+                <h3 className="text-sm font-semibold text-white">Gemini 4 Hydrogen &amp; Integrations</h3>
                 <p className="text-xs text-[#8B949E] mt-1">
-                  Configure your own API keys for direct access. Keys are saved securely in your browser's local storage and used for model requests.
+                  Float Studio runs exclusively on <span className="text-purple-300 font-medium">Gemini 4 Hydrogen</span> (<code className="font-mono text-[11px]">gemini-4-hydrogen</code>). Leave the Gemini key empty to use the server <code className="font-mono text-[11px]">.env</code> key, or override it locally in your browser.
                 </p>
               </div>
 
               <div className="space-y-3 pt-2">
                 <KeyField
-                  label="Google Gemini API Key"
-                  value={keys.gemini}
-                  placeholder="AIzaSy..."
-                  onChange={(v) => setKeys({ ...keys, gemini: v })}
+                  label="Google Gemini API Key (gemini-4-hydrogen)"
+                  value={geminiKey}
+                  placeholder="Optional override (defaults to server .env GEMINI_API_KEY)"
+                  onChange={(v) => {
+                    setGeminiKey(v);
+                    setTestStatus({ state: 'idle' });
+                  }}
                 />
-                <KeyField
-                  label="OpenAI API Key"
-                  value={keys.openai}
-                  placeholder="sk-proj-..."
-                  onChange={(v) => setKeys({ ...keys, openai: v })}
-                />
-                <KeyField
-                  label="Anthropic Claude API Key"
-                  value={keys.anthropic}
-                  placeholder="sk-ant-..."
-                  onChange={(v) => setKeys({ ...keys, anthropic: v })}
-                />
-                <KeyField
-                  label="xAI Grok API Key"
-                  value={keys.xai}
-                  placeholder="xai-..."
-                  onChange={(v) => setKeys({ ...keys, xai: v })}
-                />
-                <KeyField
-                  label="DeepSeek API Key"
-                  value={keys.deepseek}
-                  placeholder="sk-..."
-                  onChange={(v) => setKeys({ ...keys, deepseek: v })}
-                />
+                {testStatus.state !== 'idle' && (
+                  <div
+                    className={cn(
+                      'text-xs px-3 py-2 rounded-lg border',
+                      testStatus.state === 'ok'
+                        ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                        : testStatus.state === 'error'
+                        ? 'bg-red-500/10 border-red-500/30 text-red-300'
+                        : 'bg-white/5 border-[#30363D] text-[#C9D1D9]'
+                    )}
+                  >
+                    {testStatus.message}
+                  </div>
+                )}
                 <KeyField
                   label="GitHub Personal Access Token (PR Reviews & Merge)"
-                  value={keys.github}
+                  value={githubToken}
                   placeholder="ghp_..."
-                  onChange={(v) => setKeys({ ...keys, github: v })}
-                />
-                <KeyField
-                  label="Local Ollama / OpenAI-Compatible Endpoint"
-                  value={keys.ollamaUrl}
-                  placeholder="http://localhost:11434"
-                  onChange={(v) => setKeys({ ...keys, ollamaUrl: v })}
+                  onChange={setGithubToken}
                 />
               </div>
 
-              <div className="flex justify-end pt-3">
+              <div className="flex items-center justify-between pt-3 gap-2">
                 <button
+                  type="button"
+                  onClick={handleTestGeminiKey}
+                  disabled={testStatus.state === 'testing'}
+                  className="px-3.5 py-2 bg-white/5 hover:bg-white/10 border border-[#30363D] text-white font-medium text-xs rounded-lg transition-colors disabled:opacity-50"
+                >
+                  {testStatus.state === 'testing' ? 'Testing Key...' : 'Test Gemini Key'}
+                </button>
+                <button
+                  type="button"
                   onClick={handleSaveKeys}
                   className="flex items-center gap-1.5 px-4 py-2 bg-purple-600 hover:bg-purple-500 text-white font-medium text-xs rounded-lg transition-colors"
                 >
                   {keysSaved ? <Check size={14} /> : <Save size={14} />}
-                  {keysSaved ? 'API Keys Saved!' : 'Save API Keys'}
+                  {keysSaved ? 'Saved!' : 'Save Configuration'}
                 </button>
               </div>
             </div>

@@ -14,32 +14,46 @@ import {
   CheckCircle,
 } from 'lucide-react';
 import { FloatDiffView } from '../agent/FloatDiffView';
+import { getByokHeaders } from '../../lib/floatBrain';
 
 export function ActiveTasks() {
   const { tasks, fetchTasks } = useAgentOrchestratorStore();
-  const { aiModel, refreshWorkspaceTree } = useIDEStore();
+  const { refreshWorkspaceTree } = useIDEStore();
 
   const [newTaskDesc, setNewTaskDesc] = useState('');
+  const [runnerMode, setRunnerMode] = useState<'local' | 'cloud'>('local');
   const [creating, setCreating] = useState(false);
+  const [createError, setCreateError] = useState<string | null>(null);
   const [reviewTask, setReviewTask] = useState<any | null>(null);
 
   const handleCreateTask = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newTaskDesc.trim() || creating) return;
     setCreating(true);
+    setCreateError(null);
     try {
-      await fetch('/api/agents/tasks', {
+      const res = await fetch('/api/agents/tasks', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...getByokHeaders(),
+        },
         body: JSON.stringify({
           name: newTaskDesc.trim().slice(0, 48),
           description: newTaskDesc.trim(),
-          assignedAgentId: 'cloud-worktree-agent',
-          modelId: aiModel || 'gemini-3.5-flash',
+          assignedAgentId: runnerMode === 'cloud' ? 'cloud-webhook-agent' : 'cloud-worktree-agent',
+          runnerMode,
+          modelId: 'gemini-4-hydrogen',
         }),
       });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || `Failed to create task (HTTP ${res.status})`);
+      }
       setNewTaskDesc('');
       await fetchTasks();
+    } catch (err: any) {
+      setCreateError(err?.message || 'Failed to launch background task.');
     } finally {
       setCreating(false);
     }
@@ -72,12 +86,12 @@ export function ActiveTasks() {
   const visibleTasks = tasks.filter((t) => t.status !== 'CANCELLED');
 
   return (
-    <div className="p-8 max-w-6xl mx-auto flex flex-col gap-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-semibold text-white">Worktree Cloud & Background Agents</h1>
+    <div className="p-4 md:p-8 max-w-6xl mx-auto flex flex-col gap-6 min-w-0">
+      <div className="flex items-center justify-between min-w-0">
+        <div className="min-w-0">
+          <h1 className="text-xl md:text-2xl font-semibold text-white">Worktree Cloud & Background Agents</h1>
           <p className="text-xs text-[#8B949E] mt-1">
-            Each task executes inside an isolated <span className="font-mono text-[#C9D1D9]">git worktree</span> branch without touching your active editor until merged.
+            Each task executes inside an isolated <span className="font-mono text-[#C9D1D9]">git worktree</span> branch or remote cloud runner without touching your active editor until merged.
           </p>
         </div>
       </div>
@@ -85,22 +99,49 @@ export function ActiveTasks() {
       {/* Launch Isolated Worktree Task */}
       <form
         onSubmit={handleCreateTask}
-        className="bg-[#0D1117] border border-[#30363D] rounded-xl p-4 flex items-center gap-3"
+        className="bg-[#0D1117] border border-[#30363D] rounded-xl p-4 flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-3 min-w-0"
       >
         <input
           type="text"
           value={newTaskDesc}
           onChange={(e) => setNewTaskDesc(e.target.value)}
           placeholder="Describe a background task to execute in an isolated git worktree..."
-          className="flex-1 bg-[#010409] border border-[#30363D] rounded-lg px-3 py-2 text-xs text-white placeholder:text-[#8B949E] outline-none focus:border-purple-500"
+          className="flex-1 min-w-0 bg-[#010409] border border-[#30363D] rounded-lg px-3 py-2 text-xs text-white placeholder:text-[#8B949E] outline-none focus:border-purple-500"
         />
-        <button
-          type="submit"
-          disabled={!newTaskDesc.trim() || creating}
-          className="px-4 py-2 bg-purple-600 hover:bg-purple-500 disabled:opacity-40 text-white rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors shrink-0"
-        >
-          <Plus size={14} /> Run Worktree Agent
-        </button>
+        <div className="flex items-center gap-2 flex-wrap shrink-0">
+          <div className="inline-flex rounded-lg bg-[#010409] border border-[#30363D] p-0.5 text-[11px]">
+            <button
+              type="button"
+              onClick={() => setRunnerMode('local')}
+              className={`px-2.5 py-1 rounded-md transition-colors ${
+                runnerMode === 'local' ? 'bg-purple-600 text-white' : 'text-[#8B949E] hover:text-white'
+              }`}
+            >
+              Local Worktree
+            </button>
+            <button
+              type="button"
+              onClick={() => setRunnerMode('cloud')}
+              className={`px-2.5 py-1 rounded-md transition-colors ${
+                runnerMode === 'cloud' ? 'bg-purple-600 text-white' : 'text-[#8B949E] hover:text-white'
+              }`}
+            >
+              Cloud Runner
+            </button>
+          </div>
+          <button
+            type="submit"
+            disabled={!newTaskDesc.trim() || creating}
+            className="px-4 py-2 bg-purple-600 hover:bg-purple-500 disabled:opacity-40 text-white rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors shrink-0"
+          >
+            <Plus size={14} /> Run Worktree Agent
+          </button>
+        </div>
+        {createError && (
+          <div className="w-full text-xs text-red-400 bg-red-500/10 border border-red-500/20 rounded px-3 py-1.5">
+            {createError}
+          </div>
+        )}
       </form>
 
       <div className="flex flex-col gap-4">
@@ -133,6 +174,11 @@ export function ActiveTasks() {
                   {task.summary && (
                     <p className="text-xs text-[#C9D1D9] mt-2 bg-[#010409] border border-[#30363D]/60 rounded p-2.5">
                       {task.summary}
+                    </p>
+                  )}
+                  {task.error && (
+                    <p className="text-xs text-red-300 mt-2 bg-red-500/10 border border-red-500/30 rounded p-2.5">
+                      Error: {task.error}
                     </p>
                   )}
                 </div>

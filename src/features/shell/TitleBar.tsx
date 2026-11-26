@@ -26,6 +26,7 @@ export function TitleBar() {
     rightSidebarOpen,
     toggleRightSidebar,
     loadLocalWorkspace,
+    setSettingsOpen,
   } = useIDEStore();
   const { isOpen: composerOpen, toggleComposer } = useComposerStore();
 
@@ -139,7 +140,7 @@ export function TitleBar() {
         <LayoutToggleIcon
           icon={Settings}
           active={false}
-          onClick={() => document.dispatchEvent(new Event('open-settings'))}
+          onClick={() => setSettingsOpen(true)}
           title="Settings"
         />
       </div>
@@ -160,6 +161,7 @@ function LayoutToggleIcon({
 }) {
   return (
     <button
+      type="button"
       onClick={onClick}
       title={title}
       className={cn(

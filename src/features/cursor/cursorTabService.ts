@@ -1,4 +1,5 @@
 import { useIDEStore } from '../../store';
+import { getByokHeaders } from '../../lib/floatBrain';
 
 /**
  * Pure-TypeScript Cursor Tab Inline Completion Client (Zero Monaco dependency).
@@ -19,14 +20,14 @@ export async function requestCursorTabCompletion(params: {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'x-api-key': localStorage.getItem('float_byok_gemini') || '',
+        ...getByokHeaders(),
       },
       body: JSON.stringify({
         prefix: params.prefix,
         suffix: params.suffix,
         language: params.language,
         filePath: params.filePath,
-        model: store.aiModel || 'gemini-3.5-flash',
+        model: 'gemini-4-hydrogen',
       }),
       signal: params.signal,
     });

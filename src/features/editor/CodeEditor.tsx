@@ -29,6 +29,10 @@ export function CodeEditor({ fileId, fileName, filePath, content }: CodeEditorPr
     markTabModified,
     saveFileToDisk,
     updateDiagnosticsForFile,
+    diagnostics,
+    targetJump,
+    jumpToLocation,
+    clearTargetJump,
     settings,
     workspaceMode,
   } = useIDEStore();
@@ -40,6 +44,7 @@ export function CodeEditor({ fileId, fileName, filePath, content }: CodeEditorPr
   const gutterRef = useRef<HTMLDivElement>(null);
   const overlayRef = useRef<HTMLDivElement>(null);
   const tabAbortRef = useRef<AbortController | null>(null);
+  const lspAbortRef = useRef<AbortController | null>(null);
 
   const pieceTreeRef = useRef<PieceTreeBuffer>(new PieceTreeBuffer(content));
   const [cursorOffset, setCursorOffset] = useState(0);
@@ -48,15 +53,65 @@ export function CodeEditor({ fileId, fileName, filePath, content }: CodeEditorPr
   const [completions, setCompletions] = useState<CompletionCandidate[]>([]);
   const [completionIdx, setCompletionIdx] = useState(0);
   const [blameLines, setBlameLines] = useState<GitBlameLine[]>([]);
+  const [hoverInfo, setHoverInfo] = useState<{ line: number; display: string; documentation?: string } | null>(null);
 
-  // Sync external content updates into PieceTreeBuffer
+  // Sync external content updates into PieceTreeBuffer & run lightweight/TS LSP diagnostics
   useEffect(() => {
     if (pieceTreeRef.current.getText() !== content) {
       pieceTreeRef.current = new PieceTreeBuffer(content);
     }
-    const diags = computeLightweightDiagnostics(resolvedPath, content);
-    updateDiagnosticsForFile(resolvedPath, diags);
-  }, [fileId, content, resolvedPath, updateDiagnosticsForFile]);
+    const localDiags = computeLightweightDiagnostics(resolvedPath, content);
+    updateDiagnosticsForFile(resolvedPath, localDiags);
+
+    const isTsLike = /\.(ts|tsx|js|jsx|mts|cts)$/i.test(resolvedPath);
+    if (workspaceMode !== 'local' || !isTsLike) return;
+
+    const timer = setTimeout(async () => {
+      if (lspAbortRef.current) lspAbortRef.current.abort();
+      const ctrl = new AbortController();
+      lspAbortRef.current = ctrl;
+      try {
+        const res = await fetch('/api/lsp/diagnostics', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ path: resolvedPath, content }),
+          signal: ctrl.signal,
+        });
+        if (!res.ok || ctrl.signal.aborted) return;
+        const data = await res.json();
+        if (Array.isArray(data.diagnostics)) {
+          updateDiagnosticsForFile(resolvedPath, [...localDiags, ...data.diagnostics]);
+        }
+      } catch {
+        // Keep lightweight diagnostics if aborted or offline
+      }
+    }, 320);
+
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [fileId, content, resolvedPath, workspaceMode, updateDiagnosticsForFile]);
+
+  // Handle cross-file go-to-definition / line jump requests
+  useEffect(() => {
+    if (!targetJump) return;
+    if (targetJump.fileId !== fileId && targetJump.fileId !== resolvedPath) return;
+    const offset = pieceTreeRef.current.getOffsetAt(targetJump.line, targetJump.column || 1);
+    setCursorOffset(offset);
+    setTimeout(() => {
+      const ta = textareaRef.current;
+      if (ta) {
+        ta.focus();
+        ta.selectionStart = offset;
+        ta.selectionEnd = offset;
+        const lh = Math.round((settings.fontSize || 14) * 1.55);
+        ta.scrollTop = Math.max(0, (targetJump.line - 4) * lh);
+        if (gutterRef.current) gutterRef.current.scrollTop = ta.scrollTop;
+        if (overlayRef.current) overlayRef.current.scrollTop = ta.scrollTop;
+      }
+      clearTargetJump();
+    }, 30);
+  }, [targetJump, fileId, resolvedPath, settings.fontSize, clearTargetJump]);
 
   // Fetch GitLens blame in local mode
   useEffect(() => {
@@ -252,6 +307,58 @@ export function CodeEditor({ fileId, fileName, filePath, content }: CodeEditorPr
       return;
     }
 
+    // LSP Go to Definition (F12)
+    if (e.key === 'F12' && workspaceMode === 'local') {
+      e.preventDefault();
+      fetch('/api/lsp/definition', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          path: resolvedPath,
+          line: cursorPos.lineNumber,
+          column: cursorPos.column,
+          content,
+        }),
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (d?.definition?.filePath) {
+            jumpToLocation(d.definition.filePath, d.definition.line || 1, d.definition.column || 1);
+          }
+        })
+        .catch(() => {});
+      return;
+    }
+
+    // LSP Quick Info / Type Hover (F1)
+    if (e.key === 'F1' && workspaceMode === 'local') {
+      e.preventDefault();
+      fetch('/api/lsp/hover', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          path: resolvedPath,
+          line: cursorPos.lineNumber,
+          column: cursorPos.column,
+          content,
+        }),
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (d?.info?.display) {
+            setHoverInfo({
+              line: cursorPos.lineNumber,
+              display: d.info.display,
+              documentation: d.info.documentation,
+            });
+          } else {
+            setHoverInfo(null);
+          }
+        })
+        .catch(() => {});
+      return;
+    }
+
     // PieceTree Undo / Redo
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
       e.preventDefault();
@@ -438,6 +545,11 @@ export function CodeEditor({ fileId, fileName, filePath, content }: CodeEditorPr
               const isPaused = pausedLine === ln;
               const commentCls = getBetterCommentClass(lnText);
               const swatches = extractColorLiterals(lnText);
+              const lineDiag = diagnostics.find((d) => d.filePath === resolvedPath && d.line === ln);
+              const startIdx = lineDiag ? Math.max(0, Math.min(lineDiag.column - 1, lnText.length)) : 0;
+              const endIdx = lineDiag
+                ? Math.max(startIdx + 1, Math.min((lineDiag.endColumn || startIdx + 2) - 1, lnText.length))
+                : 0;
 
               return (
                 <div
@@ -449,7 +561,22 @@ export function CodeEditor({ fileId, fileName, filePath, content }: CodeEditorPr
                   style={{ height: `${lineHeight}px` }}
                 >
                   <span className={cn(commentCls || 'text-[#C9D1D9]')}>
-                    {lnText}
+                    {lineDiag && lnText.length > 0 ? (
+                      <>
+                        {lnText.slice(0, startIdx)}
+                        <span
+                          className={cn(
+                            'underline decoration-wavy underline-offset-4',
+                            lineDiag.severity === 'error' ? 'decoration-red-500' : 'decoration-amber-400'
+                          )}
+                        >
+                          {lnText.slice(startIdx, endIdx) || ' '}
+                        </span>
+                        {lnText.slice(endIdx)}
+                      </>
+                    ) : (
+                      lnText
+                    )}
                     {isCurrent && ghostText && (
                       <span className="text-[#6E7681] italic opacity-75">{ghostText.split('\n')[0]}</span>
                     )}
@@ -484,7 +611,26 @@ export function CodeEditor({ fileId, fileName, filePath, content }: CodeEditorPr
             onChange={handleChange}
             onKeyDown={handleKeyDown}
             onScroll={syncScroll}
-            onClick={(e) => setCursorOffset((e.target as HTMLTextAreaElement).selectionStart || 0)}
+            onClick={(e) => {
+              const offset = (e.target as HTMLTextAreaElement).selectionStart || 0;
+              setCursorOffset(offset);
+              setHoverInfo(null);
+              if ((e.ctrlKey || e.metaKey) && workspaceMode === 'local') {
+                const pos = pieceTreeRef.current.getPositionAt(offset);
+                fetch('/api/lsp/definition', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ path: resolvedPath, line: pos.lineNumber, column: pos.column, content }),
+                })
+                  .then((r) => (r.ok ? r.json() : null))
+                  .then((d) => {
+                    if (d?.definition?.filePath) {
+                      jumpToLocation(d.definition.filePath, d.definition.line || 1, d.definition.column || 1);
+                    }
+                  })
+                  .catch(() => {});
+              }
+            }}
             onKeyUp={(e) => setCursorOffset((e.target as HTMLTextAreaElement).selectionStart || 0)}
             spellCheck={false}
             autoCapitalize="off"
@@ -498,6 +644,26 @@ export function CodeEditor({ fileId, fileName, filePath, content }: CodeEditorPr
               fontFamily: "'JetBrains Mono', 'Fira Code', Consolas, monospace",
             }}
           />
+
+          {/* TypeScript LSP Quick Info Tooltip (F1) */}
+          {hoverInfo && (
+            <div className="absolute left-6 top-6 z-30 max-w-lg bg-[#090D11] border border-purple-500/40 rounded-lg shadow-2xl p-3 text-xs font-mono">
+              <div className="flex items-center justify-between gap-4 text-[10px] text-[#8B949E] mb-1">
+                <span>TypeScript Quick Info (Line {hoverInfo.line})</span>
+                <button
+                  type="button"
+                  onClick={() => setHoverInfo(null)}
+                  className="text-[#8B949E] hover:text-white"
+                >
+                  ESC
+                </button>
+              </div>
+              <pre className="text-purple-200 whitespace-pre-wrap">{hoverInfo.display}</pre>
+              {hoverInfo.documentation && (
+                <p className="text-[#8B949E] font-sans mt-1.5 leading-snug">{hoverInfo.documentation}</p>
+              )}
+            </div>
+          )}
 
           {/* IntelliSense Popup (Path / npm / Tailwind) */}
           {completions.length > 0 && (
@@ -529,14 +695,19 @@ export function CodeEditor({ fileId, fileName, filePath, content }: CodeEditorPr
       </div>
 
       {/* Piece-Tree Status Strip */}
-      <div className="h-5 px-3 bg-[#010409] border-t border-[#30363D]/60 flex items-center justify-between text-[10px] font-mono text-[#8B949E] select-none shrink-0">
-        <div className="flex items-center gap-3">
+      <div className="h-5 px-3 bg-[#010409] border-t border-[#30363D]/60 flex items-center justify-between text-[10px] font-mono text-[#8B949E] select-none shrink-0 gap-3">
+        <div className="flex items-center gap-3 shrink-0">
           <span>Float PieceTree Engine (Code-OSS Buffer)</span>
           <span>Ln {cursorPos.lineNumber}, Col {cursorPos.column}</span>
         </div>
-        <div className="flex items-center gap-3">
-          {ghostText && <span className="text-purple-400">Tab to accept completion</span>}
-          <span>Ctrl+K Inline Edit · Ctrl+Alt+K Bookmark</span>
+        <div className="flex items-center gap-3 truncate">
+          {diagnostics.find((d) => d.filePath === resolvedPath && d.line === cursorPos.lineNumber) && (
+            <span className="text-red-400 truncate max-w-md">
+              {diagnostics.find((d) => d.filePath === resolvedPath && d.line === cursorPos.lineNumber)?.message}
+            </span>
+          )}
+          {ghostText && <span className="text-purple-400 shrink-0">Tab to accept completion</span>}
+          <span className="shrink-0">Ctrl+K Edit · F1 Type · F12 Def · F9 Breakpoint</span>
         </div>
       </div>
     </div>

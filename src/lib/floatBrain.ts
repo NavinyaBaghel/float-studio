@@ -7,15 +7,10 @@ import { useIDEStore } from '../store';
 export function getByokHeaders(): Record<string, string> {
   if (typeof window === 'undefined') return {};
   const gemini = localStorage.getItem('float_byok_gemini') || '';
-  const openai = localStorage.getItem('float_byok_openai') || '';
-  const anthropic = localStorage.getItem('float_byok_anthropic') || '';
-  const xai = localStorage.getItem('float_byok_xai') || '';
+  if (!gemini.trim()) return {};
   return {
-    'x-api-key': gemini,
-    'x-api-key-gemini': gemini,
-    'x-api-key-openai': openai,
-    'x-api-key-anthropic': anthropic,
-    'x-api-key-xai': xai,
+    'x-api-key': gemini.trim(),
+    'x-api-key-gemini': gemini.trim(),
   };
 }
 
@@ -60,7 +55,8 @@ Recent Terminal Errors: ${recentErrors.join(' | ') || 'None'}
 export interface AgentStreamCallbacks {
   onEvent?: (ev: { type: string; message?: string }) => void;
   onApprovalRequired?: (payload: { approvalId: string; command: string }) => void;
-  onResult?: (res: { text?: string; changeSet?: any; modelId?: string; agentId?: string; latency?: number }) => void;
+  onResult?: (res: { text?: string; changeSet?: any; modelId?: string; agentId?: string; latency?: number; error?: string }) => void;
+  onError?: (err: { message: string }) => void;
 }
 
 export async function streamAgentExecution(params: {
@@ -84,7 +80,7 @@ export async function streamAgentExecution(params: {
     body: JSON.stringify({
       prompt,
       virtualFiles,
-      model,
+      model: model || 'gemini-4-hydrogen',
       agentId,
       autoRunCommands,
     }),
@@ -99,34 +95,43 @@ export async function streamAgentExecution(params: {
     throw new Error('No streaming response body');
   }
 
+  const processFrame = (frame: string) => {
+    for (const line of frame.split('\n')) {
+      if (!line.startsWith('data: ')) continue;
+      try {
+        const parsed = JSON.parse(line.slice(6));
+        if (parsed.type === 'event') {
+          callbacks.onEvent?.(parsed.data);
+        } else if (parsed.type === 'approval_required') {
+          callbacks.onApprovalRequired?.(parsed.data);
+        } else if (parsed.type === 'error') {
+          callbacks.onError?.({ message: parsed.data?.message || 'Agent execution failed' });
+        } else if (parsed.type === 'result') {
+          callbacks.onResult?.(parsed.data);
+        }
+      } catch {
+        // Ignore malformed partial frame
+      }
+    }
+  };
+
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let sseBuffer = '';
 
   while (true) {
     const { value, done } = await reader.read();
-    if (done) break;
-
-    sseBuffer += decoder.decode(value, { stream: true });
+    if (value) {
+      sseBuffer += decoder.decode(value, { stream: !done });
+    }
     const frames = sseBuffer.split('\n\n');
-    sseBuffer = frames.pop() || '';
-
+    sseBuffer = done ? '' : frames.pop() || '';
     for (const frame of frames) {
-      for (const line of frame.split('\n')) {
-        if (!line.startsWith('data: ')) continue;
-        try {
-          const parsed = JSON.parse(line.slice(6));
-          if (parsed.type === 'event') {
-            callbacks.onEvent?.(parsed.data);
-          } else if (parsed.type === 'approval_required') {
-            callbacks.onApprovalRequired?.(parsed.data);
-          } else if (parsed.type === 'result') {
-            callbacks.onResult?.(parsed.data);
-          }
-        } catch {
-          // Ignore malformed partial frame
-        }
-      }
+      if (frame.trim()) processFrame(frame);
+    }
+    if (done) {
+      if (sseBuffer.trim()) processFrame(sseBuffer);
+      break;
     }
   }
 }

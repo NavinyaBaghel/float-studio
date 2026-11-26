@@ -5,6 +5,8 @@ import { codebaseIndexer, VirtualFile } from '../indexing/codebaseIndex';
 import { webSearchService } from '../context/webSearchService';
 import { runCommandCaptured } from '../terminal/terminalService';
 import { mcpManager } from '../mcp/mcpManager';
+import { FLOAT_MODEL_ID } from '../providers/base';
+import { resolveGeminiApiKey } from '../providers/gemini';
 
 interface ToolDef {
   name: string;
@@ -46,11 +48,12 @@ function flattenDiskNodes(nodes: any[]): VirtualFile[] {
 }
 
 export interface HeadlessAgentOptions {
-  provider: 'google' | 'openai' | 'anthropic' | 'xai';
-  model: string;
+  provider?: 'google';
+  model?: string;
   prompt: string;
   virtualFiles?: VirtualFile[];
   cwd?: string;
+  apiKey?: string;
   autoRunCommands?: boolean;
   signal?: AbortSignal;
   onEvent?: (ev: { type: string; message?: string }) => void;
@@ -61,11 +64,10 @@ export async function runHeadlessAgentLoop(
   options: HeadlessAgentOptions
 ): Promise<{ text: string; changeSet?: any }> {
   const {
-    provider,
-    model,
     prompt,
     virtualFiles = [],
     cwd,
+    apiKey,
     autoRunCommands = false,
     signal,
     onEvent,
@@ -75,7 +77,7 @@ export async function runHeadlessAgentLoop(
   const targetFs = cwd ? new WorkspaceFS(cwd, { watch: false }) : workspaceFs;
   const emitEvent = (ev: { type: string; message?: string }) => onEvent?.(ev);
 
-  emitEvent({ type: 'task_started', message: `Agent started (${provider}: ${model})...` });
+  emitEvent({ type: 'task_started', message: `Agent started (${FLOAT_MODEL_ID})...` });
   emitEvent({ type: 'planning', message: 'Analyzing workspace and context...' });
 
   const fileMap = new Map<string, VirtualFile>();
@@ -299,195 +301,66 @@ When editing or creating files, ALWAYS read existing files first, then submit co
   const isAborted = () => Boolean(signal?.aborted);
 
   try {
-    if (provider === 'google') {
-      const apiKey = process.env.GEMINI_API_KEY;
-      if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
-        throw new Error('GEMINI_API_KEY is not configured. Add it in Settings -> API Keys (BYOK).');
-      }
-      const resolvedGoogleModel = model === 'auto' || model === 'composer' ? 'gemini-3.5-flash' : model;
-      const ai = new GoogleGenAI({ apiKey });
-      const geminiTools = [
-        {
-          functionDeclarations: allTools.map((t) => ({
-            name: t.name,
-            description: t.description,
-            parametersJsonSchema: t.parameters,
-          })),
-        },
-      ];
+    const resolvedKey = resolveGeminiApiKey(apiKey);
+    if (!resolvedKey) {
+      throw new Error('GEMINI_API_KEY is not configured. Configure it in .env or Settings -> API Keys.');
+    }
 
-      const contents: any[] = [{ role: 'user', parts: [{ text: prompt }] }];
-
-      for (let i = 0; i < MAX_ITERATIONS && !isAborted(); i++) {
-        const response = await ai.models.generateContent({
-          model: resolvedGoogleModel,
-          contents,
-          config: {
-            systemInstruction,
-            tools: geminiTools as any,
-          },
-        });
-
-        const calls = response.functionCalls || [];
-        if (response.text) {
-          finalText = response.text;
-          emitEvent({ type: 'generating', message: 'Synthesizing response...' });
-        }
-
-        const candidateContent = response.candidates?.[0]?.content;
-        if (candidateContent) contents.push(candidateContent);
-
-        if (calls.length === 0) break;
-
-        const fnParts: any[] = [];
-        for (const call of calls) {
-          const result = await executeTool(call.name!, (call.args as Record<string, any>) || {});
-          fnParts.push({
-            functionResponse: {
-              name: call.name,
-              response: result,
-            },
-          });
-        }
-        contents.push({ role: 'user', parts: fnParts });
-        if (changeSet) break;
-      }
-    } else if (provider === 'openai' || provider === 'xai') {
-      const isXai = provider === 'xai';
-      const apiKey = isXai ? process.env.XAI_API_KEY : process.env.OPENAI_API_KEY;
-      if (!apiKey) {
-        throw new Error(`${isXai ? 'XAI_API_KEY' : 'OPENAI_API_KEY'} is not configured.`);
-      }
-      const endpoint = isXai
-        ? 'https://api.x.ai/v1/chat/completions'
-        : 'https://api.openai.com/v1/chat/completions';
-      const resolvedModel = isXai
-        ? 'grok-2-latest'
-        : model === 'gpt-6-astra'
-        ? 'gpt-4o'
-        : model;
-
-      const openAiTools = allTools.map((t) => ({
-        type: 'function',
-        function: {
+    const ai = new GoogleGenAI({ apiKey: resolvedKey });
+    const geminiTools = [
+      {
+        functionDeclarations: allTools.map((t) => ({
           name: t.name,
           description: t.description,
-          parameters: t.parameters,
+          parametersJsonSchema: t.parameters,
+        })),
+      },
+    ];
+
+    const contents: any[] = [{ role: 'user', parts: [{ text: prompt }] }];
+
+    for (let i = 0; i < MAX_ITERATIONS && !isAborted(); i++) {
+      const response = await ai.models.generateContent({
+        model: FLOAT_MODEL_ID,
+        contents,
+        config: {
+          systemInstruction,
+          tools: geminiTools as any,
         },
-      }));
+      });
 
-      const messages: any[] = [
-        { role: 'system', content: systemInstruction },
-        { role: 'user', content: prompt },
-      ];
+      const calls = response.functionCalls || [];
+      if (response.text) {
+        finalText = response.text;
+        emitEvent({ type: 'generating', message: 'Synthesizing response...' });
+      }
 
-      for (let i = 0; i < MAX_ITERATIONS && !isAborted(); i++) {
-        const r = await fetch(endpoint, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${apiKey}`,
+      const candidateContent = response.candidates?.[0]?.content;
+      if (candidateContent) contents.push(candidateContent);
+
+      if (calls.length === 0) break;
+
+      const fnParts: any[] = [];
+      for (const call of calls) {
+        const result = await executeTool(call.name!, (call.args as Record<string, any>) || {});
+        fnParts.push({
+          functionResponse: {
+            name: call.name,
+            response: result,
           },
-          body: JSON.stringify({
-            model: resolvedModel,
-            messages,
-            tools: openAiTools,
-          }),
         });
-        if (!r.ok) throw new Error(`${provider} API error: ${await r.text()}`);
-        const data: any = await r.json();
-        const msg = data.choices?.[0]?.message;
-        if (!msg) break;
-
-        messages.push(msg);
-        if (msg.content) {
-          finalText = msg.content;
-          emitEvent({ type: 'generating', message: 'Synthesizing response...' });
-        }
-
-        const toolCalls = msg.tool_calls || [];
-        if (toolCalls.length === 0) break;
-
-        for (const tc of toolCalls) {
-          let parsedArgs = {};
-          try {
-            parsedArgs = JSON.parse(tc.function?.arguments || '{}');
-          } catch {
-            parsedArgs = {};
-          }
-          const result = await executeTool(tc.function?.name, parsedArgs);
-          messages.push({
-            role: 'tool',
-            tool_call_id: tc.id,
-            content: JSON.stringify(result),
-          });
-        }
-        if (changeSet) break;
       }
-    } else if (provider === 'anthropic') {
-      const apiKey = process.env.ANTHROPIC_API_KEY;
-      if (!apiKey) {
-        throw new Error('ANTHROPIC_API_KEY is not configured.');
-      }
-      const resolvedModel = model.includes('3.7')
-        ? 'claude-3-7-sonnet-20250219'
-        : 'claude-3-5-sonnet-20241022';
+      contents.push({ role: 'user', parts: fnParts });
+      if (changeSet) break;
+    }
 
-      const anthropicTools = allTools.map((t) => ({
-        name: t.name,
-        description: t.description,
-        input_schema: t.parameters,
-      }));
-
-      const messages: any[] = [{ role: 'user', content: prompt }];
-
-      for (let i = 0; i < MAX_ITERATIONS && !isAborted(); i++) {
-        const r = await fetch('https://api.anthropic.com/v1/messages', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-api-key': apiKey,
-            'anthropic-version': '2023-06-01',
-          },
-          body: JSON.stringify({
-            model: resolvedModel,
-            max_tokens: 4096,
-            system: systemInstruction,
-            tools: anthropicTools,
-            messages,
-          }),
-        });
-        if (!r.ok) throw new Error(`Anthropic API error: ${await r.text()}`);
-        const data: any = await r.json();
-        const blocks: any[] = data.content || [];
-        messages.push({ role: 'assistant', content: blocks });
-
-        const textBlocks = blocks.filter((b) => b.type === 'text').map((b) => b.text).join('\n');
-        if (textBlocks) {
-          finalText = textBlocks;
-          emitEvent({ type: 'generating', message: 'Synthesizing response...' });
-        }
-
-        const toolUses = blocks.filter((b) => b.type === 'tool_use');
-        if (toolUses.length === 0) break;
-
-        const toolResults: any[] = [];
-        for (const tu of toolUses) {
-          const result = await executeTool(tu.name, tu.input || {});
-          toolResults.push({
-            type: 'tool_result',
-            tool_use_id: tu.id,
-            content: JSON.stringify(result),
-          });
-        }
-        messages.push({ role: 'user', content: toolResults });
-        if (changeSet) break;
-      }
+    if (!finalText && !changeSet) {
+      throw new Error('Gemini 4 Hydrogen returned no text or proposed changes.');
     }
 
     return {
       changeSet: changeSet || undefined,
-      text: finalText || (changeSet ? changeSet.description : 'Task completed.'),
+      text: finalText || (changeSet ? changeSet.description : ''),
     };
   } catch (err: any) {
     console.error('Unified agent loop error:', err);
@@ -499,13 +372,14 @@ When editing or creating files, ALWAYS read existing files first, then submit co
 export async function runUnifiedAgentLoop(options: {
   req: any;
   res: any;
-  provider: 'google' | 'openai' | 'anthropic' | 'xai';
-  model: string;
+  provider?: 'google';
+  model?: string;
   prompt: string;
   virtualFiles: VirtualFile[];
+  apiKey?: string;
   autoRunCommands?: boolean;
 }) {
-  const { req, res, provider, model, prompt, virtualFiles, autoRunCommands = false } = options;
+  const { req, res, prompt, virtualFiles, apiKey, autoRunCommands = false } = options;
 
   res.writeHead(200, {
     'Content-Type': 'text/event-stream',
@@ -524,10 +398,11 @@ export async function runUnifiedAgentLoop(options: {
 
   try {
     const result = await runHeadlessAgentLoop({
-      provider,
-      model,
+      provider: 'google',
+      model: FLOAT_MODEL_ID,
       prompt,
       virtualFiles,
+      apiKey,
       autoRunCommands,
       signal: controller.signal,
       onEvent: (ev) => sendEvent('event', ev),
@@ -536,7 +411,9 @@ export async function runUnifiedAgentLoop(options: {
 
     sendEvent('result', result);
   } catch (err: any) {
-    sendEvent('result', { text: `Error: ${err?.message || 'Agent failed'}` });
+    const message = err?.message || 'Agent failed';
+    sendEvent('error', { error: message });
+    sendEvent('result', { error: message, text: `Error: ${message}` });
   }
 
   if (!res.writableEnded) {

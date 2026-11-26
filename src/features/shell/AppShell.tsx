@@ -36,9 +36,10 @@ export function AppShell() {
     rightSidebarOpen,
     bottomPanelOpen,
     settings,
+    settingsOpen,
+    setSettingsOpen,
   } = useIDEStore();
 
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const [agentManagerOpen, setAgentManagerOpen] = useState(false);
   const [mcpOpen, setMcpOpen] = useState(false);
   const [bugbotOpen, setBugbotOpen] = useState(false);
@@ -179,7 +180,7 @@ export function AppShell() {
       window.removeEventListener('keydown', handleGlobalShortcuts);
       clearTimeout(saveTimeout);
     };
-  }, [files, saveProject]);
+  }, [files, saveProject, setSettingsOpen]);
 
   return (
     <div className="h-screen w-screen overflow-hidden bg-[#010409] text-[#C9D1D9] flex flex-col font-sans selection:bg-[#7C3AED]/30">

@@ -1,11 +1,15 @@
+export const FLOAT_MODEL_ID = 'gemini-4-hydrogen';
+export const FLOAT_MODEL_NAME = 'Gemini 4 Hydrogen';
+
 export interface AIProviderAdapter {
   id: string;
   name: string;
-  isConfigured(): boolean;
+  isConfigured(apiKey?: string): boolean;
   generateContent(request: {
-    model: string;
+    model?: string;
     messages: any[];
     systemInstruction?: string;
+    apiKey?: string;
   }): Promise<{ text: string }>;
   runAgentLoop?(
     req: any,
@@ -13,6 +17,6 @@ export interface AIProviderAdapter {
     model: string,
     prompt: string,
     virtualFiles: any[],
-    options?: { autoRunCommands?: boolean }
+    options?: { autoRunCommands?: boolean; apiKey?: string }
   ): Promise<void>;
 }

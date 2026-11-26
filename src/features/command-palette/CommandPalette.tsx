@@ -117,7 +117,7 @@ export function CommandPalette() {
         id: 'cmd-settings',
         label: 'Preferences: Open Float Studio Settings',
         kind: 'command',
-        action: () => document.dispatchEvent(new Event('open-settings')),
+        action: () => useIDEStore.getState().setSettingsOpen(true),
       },
       {
         id: 'cmd-explorer',

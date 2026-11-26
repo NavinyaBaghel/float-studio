@@ -1,4 +1,6 @@
 import { GoogleGenAI } from '@google/genai';
+import { FLOAT_MODEL_ID } from './providers/base';
+import { resolveGeminiApiKey } from './providers/gemini';
 
 export interface InlineEditRequest {
   fullContent: string;
@@ -14,13 +16,14 @@ export interface InlineEditRequest {
 
 export class InlineEditEngine {
   async edit(req: InlineEditRequest): Promise<{ replacement: string }> {
-    const apiKey = req.apiKey || process.env.GEMINI_API_KEY;
-    const { selectedText, instruction, filePath, language, fullContent } = req;
+    const apiKey = resolveGeminiApiKey(req.apiKey);
+    if (!apiKey) {
+      throw new Error('GEMINI_API_KEY is not configured. Add your key in Settings -> API Keys.');
+    }
 
-    if (apiKey && apiKey !== 'MY_GEMINI_API_KEY') {
-      try {
-        const ai = new GoogleGenAI({ apiKey });
-        const prompt = `You are Cursor Inline Edit (Cmd+K), an expert code refactoring and transformation engine.
+    const { selectedText, instruction, filePath, language, fullContent } = req;
+    const ai = new GoogleGenAI({ apiKey });
+    const prompt = `You are Float Inline Edit (Cmd+K), powered by Gemini 4 Hydrogen.
 Your task is to rewrite the SELECTED CODE according to the user's INSTRUCTION.
 
 Context File: ${filePath || 'untitled'} (${language})
@@ -40,28 +43,19 @@ CRITICAL RULES:
 3. Maintain existing indentation and code conventions.
 4. Do not include surrounding unchanged lines unless they were part of the selection.`;
 
-        const response = await ai.models.generateContent({
-          model: req.model || 'gemini-2.5-flash',
-          contents: [{ role: 'user', parts: [{ text: prompt }] }],
-          config: {
-            temperature: 0.2,
-          }
-        });
+    const response = await ai.models.generateContent({
+      model: FLOAT_MODEL_ID,
+      contents: [{ role: 'user', parts: [{ text: prompt }] }],
+      config: {
+        temperature: 0.2,
+      },
+    });
 
-        let text = response.text || '';
-        text = text.replace(/^```[a-zA-Z]*\n?/, '').replace(/\n?```$/, '');
-        return { replacement: text };
-      } catch (err: any) {
-        console.error('Inline edit error:', err);
-      }
+    let text = (response.text || '').replace(/^```[a-zA-Z]*\n?/, '').replace(/\n?```$/, '');
+    if (!text.trim()) {
+      throw new Error('Gemini 4 Hydrogen returned an empty edit replacement.');
     }
-
-    // Smart fallback if offline/no key
-    const commented = selectedText
-      .split('\n')
-      .map(line => `  // AI: ${req.instruction}\n${line}`)
-      .join('\n');
-    return { replacement: commented };
+    return { replacement: text };
   }
 }
 

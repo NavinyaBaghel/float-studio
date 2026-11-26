@@ -362,7 +362,7 @@ export function AIPanel() {
           onApprovalRequired: (payload) => {
             setPendingApproval(payload);
           },
-          onResult: (res) => {
+          onError: (err) => {
             setPendingApproval(null);
             const latency = Date.now() - startTime;
             useIDEStore.setState((s) => ({
@@ -370,7 +370,27 @@ export function AIPanel() {
                 m.id === tempId
                   ? {
                       ...m,
-                      content: res.text || 'Task completed.',
+                      content: `**Error**: ${err.message || 'Agent task failed.'}`,
+                      modelId: selectedModel,
+                      agentId: selectedAgent,
+                      latency,
+                    }
+                  : m
+              ),
+            }));
+          },
+          onResult: (res) => {
+            setPendingApproval(null);
+            const latency = Date.now() - startTime;
+            const resolvedContent = res.error
+              ? `**Error**: ${res.error}`
+              : res.text || 'Agent completed with proposed changes.';
+            useIDEStore.setState((s) => ({
+              aiMessages: s.aiMessages.map((m) =>
+                m.id === tempId
+                  ? {
+                      ...m,
+                      content: resolvedContent,
                       changeSet: res.changeSet,
                       modelId: selectedModel,
                       agentId: selectedAgent,
@@ -535,7 +555,7 @@ export function AIPanel() {
                 {(msg.content || msg.role === 'user') && (
                   <div
                     className={cn(
-                      'inline-block max-w-[95%] text-left p-3 rounded-xl text-xs leading-relaxed',
+                      'inline-block max-w-full text-left p-3 rounded-xl text-xs leading-relaxed break-words [overflow-wrap:anywhere] overflow-x-hidden',
                       msg.role === 'user'
                         ? 'bg-[#7C3AED] text-white rounded-tr-sm'
                         : 'bg-[#0D1117] border border-[#30363D] rounded-tl-sm text-[#C9D1D9] prose prose-xs prose-invert'
