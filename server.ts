@@ -17,6 +17,7 @@ import { webSearchService } from './src/server/context/webSearchService';
 import { resolveCommandApproval } from './src/server/agent/unifiedAgentLoop';
 import { codeOssService } from './src/server/codeOss/codeOssService';
 import { nodeExtensionHost } from './src/server/extHost/extensionHost';
+import { githubPrService } from './src/server/git/githubPrService';
 
 async function startServer() {
   const app = express();
@@ -182,6 +183,63 @@ async function startServer() {
       res.json(result);
     } catch (error: any) {
       res.status(500).json({ error: error.message || 'BugBot scan failed' });
+    }
+  });
+
+  // ==================== GitHub Pull Request Routes ====================
+  app.get('/api/github/pulls', async (req, res) => {
+    try {
+      const token = (req.headers['x-github-token'] as string | undefined) || undefined;
+      const result = await githubPrService.listPullRequests(token);
+      res.json(result);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message || 'Failed to list pull requests' });
+    }
+  });
+
+  app.get('/api/github/pulls/:number/files', async (req, res) => {
+    try {
+      const prNumber = Number(req.params.number);
+      if (!Number.isFinite(prNumber)) {
+        res.status(400).json({ error: 'Invalid PR number' });
+        return;
+      }
+      const token = (req.headers['x-github-token'] as string | undefined) || undefined;
+      const files = await githubPrService.getPullRequestFiles(prNumber, token);
+      res.json({ files });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message || 'Failed to load PR files' });
+    }
+  });
+
+  app.post('/api/github/pulls/:number/review', async (req, res) => {
+    try {
+      const prNumber = Number(req.params.number);
+      const { body } = req.body || {};
+      if (!Number.isFinite(prNumber) || !body) {
+        res.status(400).json({ error: 'PR number and review body are required' });
+        return;
+      }
+      const token = (req.headers['x-github-token'] as string | undefined) || undefined;
+      const review = await githubPrService.postReview(prNumber, String(body), token);
+      res.json(review);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message || 'Failed to submit PR review' });
+    }
+  });
+
+  app.post('/api/github/pulls/:number/merge', async (req, res) => {
+    try {
+      const prNumber = Number(req.params.number);
+      if (!Number.isFinite(prNumber)) {
+        res.status(400).json({ error: 'Invalid PR number' });
+        return;
+      }
+      const token = (req.headers['x-github-token'] as string | undefined) || undefined;
+      const result = await githubPrService.mergePullRequest(prNumber, token);
+      res.json(result);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message || 'Failed to merge PR' });
     }
   });
 

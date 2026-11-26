@@ -3,6 +3,7 @@ build/
 dist/
 coverage/
 .firebase/
+.float-worktrees/
 .DS_Store
 *.log
 .env*

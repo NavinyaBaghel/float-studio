@@ -1,6 +1,7 @@
 import React, { useRef, useState, useEffect, useMemo, useCallback } from 'react';
 import { useIDEStore } from '../../store';
 import { useExtensionsStore } from '../../store/extensionsStore';
+import { useDebugStore } from '../../store/debugStore';
 import { requestCursorTabCompletion } from '../cursor/cursorTabService';
 import { InlineEditWidget, InlineEditSelection } from '../cursor/InlineEditWidget';
 import { PieceTreeBuffer } from './PieceTreeBuffer';
@@ -32,6 +33,7 @@ export function CodeEditor({ fileId, fileName, filePath, content }: CodeEditorPr
     workspaceMode,
   } = useIDEStore();
   const { bookmarks, addBookmark, removeBookmark } = useExtensionsStore();
+  const { breakpoints, toggleBreakpoint, status: debugStatus, callFrames } = useDebugStore();
 
   const resolvedPath = filePath || fileId || fileName;
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -243,6 +245,13 @@ export function CodeEditor({ fileId, fileName, filePath, content }: CodeEditorPr
       return;
     }
 
+    // Toggle Breakpoint (F9)
+    if (e.key === 'F9') {
+      e.preventDefault();
+      toggleBreakpoint(resolvedPath, cursorPos.lineNumber);
+      return;
+    }
+
     // PieceTree Undo / Redo
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
       e.preventDefault();
@@ -318,6 +327,20 @@ export function CodeEditor({ fileId, fileName, filePath, content }: CodeEditorPr
     [bookmarks, fileId, resolvedPath]
   );
 
+  const fileBreakpoints = useMemo(
+    () => breakpoints[resolvedPath.replace(/\\/g, '/')] || [],
+    [breakpoints, resolvedPath]
+  );
+
+  const pausedLine = useMemo(() => {
+    if (debugStatus !== 'paused' || callFrames.length === 0) return null;
+    const top = callFrames[0];
+    if (top.filePath === resolvedPath || resolvedPath.endsWith('/' + top.filePath) || top.filePath.endsWith('/' + resolvedPath)) {
+      return top.line;
+    }
+    return null;
+  }, [debugStatus, callFrames, resolvedPath]);
+
   const activeBlame = useMemo(
     () => blameLines.find((b) => b.line === cursorPos.lineNumber),
     [blameLines, cursorPos.lineNumber]
@@ -340,37 +363,57 @@ export function CodeEditor({ fileId, fileName, filePath, content }: CodeEditorPr
 
       {/* Piece-Tree Editor Main Area */}
       <div className="flex-1 flex min-h-0 relative font-mono">
-        {/* Line Numbers + Bookmark Gutter */}
+        {/* Line Numbers + Breakpoint + Bookmark Gutter */}
         <div
           ref={gutterRef}
-          className="w-14 bg-[#0D1117] border-r border-[#30363D]/60 py-4 overflow-hidden select-none shrink-0 text-right pr-2 text-[#6E7681]"
+          className="w-16 bg-[#0D1117] border-r border-[#30363D]/60 py-4 overflow-hidden select-none shrink-0 text-right pr-2 text-[#6E7681]"
           style={{ fontSize: `${Math.max(11, fontSize - 2)}px`, lineHeight: `${lineHeight}px` }}
         >
           {lines.map((_, idx) => {
             const ln = idx + 1;
             const hasBookmark = fileBookmarks.some((b) => b.line === ln);
+            const hasBreakpoint = fileBreakpoints.includes(ln);
+            const isPaused = pausedLine === ln;
             const isCurrent = ln === cursorPos.lineNumber;
             return (
               <div
                 key={ln}
-                onClick={() => {
-                  if (hasBookmark) removeBookmark(fileId, ln);
-                  else addBookmark(fileId, resolvedPath, ln, (lines[idx] || '').trim().slice(0, 32) || `Line ${ln}`);
-                }}
-                title="Click gutter to toggle Bookmark (Ctrl+Alt+K)"
                 className={cn(
-                  'flex items-center justify-end gap-1.5 cursor-pointer hover:text-white',
-                  isCurrent && 'text-[#C9D1D9] font-semibold'
+                  'flex items-center justify-end gap-1',
+                  isPaused ? 'bg-amber-500/20 text-amber-300 font-bold' : isCurrent && 'text-[#C9D1D9] font-semibold'
                 )}
                 style={{ height: `${lineHeight}px` }}
               >
-                <span
-                  className={cn(
-                    'w-2 h-2.5 rounded-[1px] shrink-0',
-                    hasBookmark ? 'bg-blue-500 shadow-[0_0_6px_rgba(59,130,246,0.8)]' : 'bg-transparent'
-                  )}
-                />
-                <span>{ln}</span>
+                <button
+                  type="button"
+                  onClick={() => toggleBreakpoint(resolvedPath, ln)}
+                  title="Toggle Breakpoint (F9)"
+                  className="w-3.5 h-3.5 flex items-center justify-center rounded-full hover:bg-red-500/20"
+                >
+                  <span
+                    className={cn(
+                      'w-2 h-2 rounded-full',
+                      hasBreakpoint ? 'bg-red-500 shadow-[0_0_6px_rgba(239,68,68,0.8)]' : 'bg-transparent'
+                    )}
+                  />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (hasBookmark) removeBookmark(fileId, ln);
+                    else addBookmark(fileId, resolvedPath, ln, (lines[idx] || '').trim().slice(0, 32) || `Line ${ln}`);
+                  }}
+                  title="Toggle Bookmark (Ctrl+Alt+K)"
+                  className="flex items-center gap-1 cursor-pointer hover:text-white"
+                >
+                  <span
+                    className={cn(
+                      'w-1.5 h-2 rounded-[1px] shrink-0',
+                      hasBookmark ? 'bg-blue-500 shadow-[0_0_6px_rgba(59,130,246,0.8)]' : 'bg-transparent'
+                    )}
+                  />
+                  <span>{ln}</span>
+                </button>
               </div>
             );
           })}
@@ -392,13 +435,17 @@ export function CodeEditor({ fileId, fileName, filePath, content }: CodeEditorPr
             {lines.map((lnText, idx) => {
               const ln = idx + 1;
               const isCurrent = ln === cursorPos.lineNumber;
+              const isPaused = pausedLine === ln;
               const commentCls = getBetterCommentClass(lnText);
               const swatches = extractColorLiterals(lnText);
 
               return (
                 <div
                   key={ln}
-                  className={cn('relative flex items-center', isCurrent && 'bg-white/[0.03] -mx-4 px-4')}
+                  className={cn(
+                    'relative flex items-center',
+                    isPaused ? 'bg-amber-500/15 -mx-4 px-4' : isCurrent && 'bg-white/[0.03] -mx-4 px-4'
+                  )}
                   style={{ height: `${lineHeight}px` }}
                 >
                   <span className={cn(commentCls || 'text-[#C9D1D9]')}>

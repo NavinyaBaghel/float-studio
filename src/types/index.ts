@@ -90,4 +90,16 @@ export interface AgentEvent {
   type: 'task_started' | 'planning' | 'searching' | 'reading_file' | 'generating' | 'review_ready' | 'applying' | 'validation_started' | 'validation_completed' | 'completed' | 'failed';
   message?: string;
 }
+
+declare global {
+  interface Window {
+    floatDesktop?: {
+      isDesktop: boolean;
+      platform: string;
+      openFolderDialog: () => Promise<string | null>;
+      getInfo: () => Promise<{ isDesktop: boolean; version: string; platform: string }>;
+    };
+  }
+}
+
 export * from './ai';

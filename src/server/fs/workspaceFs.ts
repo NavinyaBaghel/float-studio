@@ -43,14 +43,23 @@ export class WorkspaceFS {
   private watcher: FSWatcher | null = null;
   private listeners = new Set<(event: string, relPath: string) => void>();
 
-  constructor(initialRoot?: string) {
+  constructor(initialRoot?: string, options?: { watch?: boolean }) {
     this.root = path.resolve(initialRoot || process.env.FLOAT_WORKSPACE_ROOT || process.cwd());
     try {
       this.root = fsSync.realpathSync(this.root);
     } catch {
       // Keep resolved path if realpath fails
     }
-    this.startWatcher();
+    if (options?.watch !== false && process.env.FLOAT_NO_WATCH !== '1') {
+      this.startWatcher();
+    }
+  }
+
+  async close(): Promise<void> {
+    if (this.watcher) {
+      await this.watcher.close().catch(() => {});
+      this.watcher = null;
+    }
   }
 
   getRoot(): string {

@@ -4,6 +4,7 @@ import { EditorTabs } from './EditorTabs';
 import { CodeEditor } from './CodeEditor';
 import { flattenFileTree } from '../../lib/utils';
 import { useExtensionsStore } from '../../store/extensionsStore';
+import { FloatCubeLogo } from '../../components/FloatLogo';
 import { FileText, Table } from 'lucide-react';
 
 export function EditorArea() {
@@ -19,14 +20,12 @@ export function EditorArea() {
   if (openTabs.length === 0) {
     return (
       <div className="h-full w-full flex items-center justify-center bg-[#0D1117]">
-        <div className="text-center text-[#8B949E] select-none">
-          <div className="mb-4">
-            <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1" className="mx-auto text-[#30363D]">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M8 9l3 3-3 3m5 0h3M5 20h14a2 2 0 002-2V6a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
-            </svg>
+        <div className="text-center text-[#8B949E] select-none flex flex-col items-center">
+          <div className="mb-3">
+            <FloatCubeLogo size={54} interactive />
           </div>
-          <h2 className="text-lg font-medium text-[#C9D1D9]">No Open Editors</h2>
-          <p className="text-sm mt-2">Select a file from the explorer or press <kbd className="px-1.5 py-0.5 bg-[#161B22] rounded-md mx-1 text-xs font-mono">Cmd + Shift + P</kbd></p>
+          <h2 className="text-lg font-medium text-[#C9D1D9]">Float Studio</h2>
+          <p className="text-sm mt-1.5">Select a file from the explorer or press <kbd className="px-1.5 py-0.5 bg-[#161B22] rounded-md mx-1 text-xs font-mono">Ctrl + Shift + P</kbd></p>
         </div>
       </div>
     );

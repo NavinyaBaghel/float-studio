@@ -1,6 +1,6 @@
 import { GoogleGenAI } from '@google/genai';
 import { v4 as uuidv4 } from 'uuid';
-import { workspaceFs } from '../fs/workspaceFs';
+import { workspaceFs, WorkspaceFS } from '../fs/workspaceFs';
 import { codebaseIndexer, VirtualFile } from '../indexing/codebaseIndex';
 import { webSearchService } from '../context/webSearchService';
 import { runCommandCaptured } from '../terminal/terminalService';
@@ -45,45 +45,46 @@ function flattenDiskNodes(nodes: any[]): VirtualFile[] {
   return out;
 }
 
-export async function runUnifiedAgentLoop(options: {
-  req: any;
-  res: any;
+export interface HeadlessAgentOptions {
   provider: 'google' | 'openai' | 'anthropic' | 'xai';
   model: string;
   prompt: string;
-  virtualFiles: VirtualFile[];
+  virtualFiles?: VirtualFile[];
+  cwd?: string;
   autoRunCommands?: boolean;
-}) {
-  const { req, res, provider, model, prompt, virtualFiles, autoRunCommands = false } = options;
+  signal?: AbortSignal;
+  onEvent?: (ev: { type: string; message?: string }) => void;
+  onApprovalRequired?: (payload: { approvalId: string; command: string }) => void;
+}
 
-  res.writeHead(200, {
-    'Content-Type': 'text/event-stream',
-    'Cache-Control': 'no-cache',
-    Connection: 'keep-alive',
-  });
+export async function runHeadlessAgentLoop(
+  options: HeadlessAgentOptions
+): Promise<{ text: string; changeSet?: any }> {
+  const {
+    provider,
+    model,
+    prompt,
+    virtualFiles = [],
+    cwd,
+    autoRunCommands = false,
+    signal,
+    onEvent,
+    onApprovalRequired,
+  } = options;
 
-  const sendEvent = (type: string, data: any) => {
-    if (!res.writableEnded) {
-      res.write(`data: ${JSON.stringify({ type, data })}\n\n`);
-    }
-  };
+  const targetFs = cwd ? new WorkspaceFS(cwd, { watch: false }) : workspaceFs;
+  const emitEvent = (ev: { type: string; message?: string }) => onEvent?.(ev);
 
-  let clientAborted = false;
-  req.on('close', () => {
-    clientAborted = true;
-  });
+  emitEvent({ type: 'task_started', message: `Agent started (${provider}: ${model})...` });
+  emitEvent({ type: 'planning', message: 'Analyzing workspace and context...' });
 
-  sendEvent('event', { type: 'task_started', message: `Agent started (${provider}: ${model})...` });
-  sendEvent('event', { type: 'planning', message: 'Analyzing workspace and context...' });
-
-  // Build workspace file map combining virtualFiles and live disk files when available
   const fileMap = new Map<string, VirtualFile>();
   for (const f of virtualFiles) {
     if (f?.path) fileMap.set(f.path, f);
   }
   if (fileMap.size === 0) {
     try {
-      const diskTree = await workspaceFs.buildFileTree(true);
+      const diskTree = await targetFs.buildFileTree(true);
       for (const f of flattenDiskNodes(diskTree)) {
         fileMap.set(f.path, f);
       }
@@ -92,7 +93,6 @@ export async function runUnifiedAgentLoop(options: {
     }
   }
 
-  // Discover dynamic MCP tools
   const mcpTools = await mcpManager.getAvailableAgentTools().catch(() => []);
 
   const baseTools: ToolDef[] = [
@@ -189,13 +189,13 @@ When editing or creating files, ALWAYS read existing files first, then submit co
 
   const executeTool = async (name: string, args: Record<string, any>) => {
     if (name === 'list_files') {
-      sendEvent('event', { type: 'searching', message: 'Listing workspace files...' });
+      emitEvent({ type: 'searching', message: 'Listing workspace files...' });
       return { files: Array.from(fileMap.values()).map((f) => f.path) };
     }
 
     if (name === 'read_file') {
       const targetPath = String(args.path || '').replace(/^\/+/, '');
-      sendEvent('event', { type: 'reading_file', message: `Reading ${targetPath}...` });
+      emitEvent({ type: 'reading_file', message: `Reading ${targetPath}...` });
       if (targetPath.includes('..')) {
         return { error: 'Path traversal is not allowed.' };
       }
@@ -204,7 +204,7 @@ When editing or creating files, ALWAYS read existing files first, then submit co
         return { content: vf.content };
       }
       try {
-        const disk = await workspaceFs.readFile(targetPath);
+        const disk = await targetFs.readFile(targetPath);
         return { content: disk.content };
       } catch (err: any) {
         return { error: err?.message || 'File not found' };
@@ -213,7 +213,7 @@ When editing or creating files, ALWAYS read existing files first, then submit co
 
     if (name === 'search_codebase') {
       const query = String(args.query || '');
-      sendEvent('event', { type: 'searching', message: `Searching codebase: "${query}"...` });
+      emitEvent({ type: 'searching', message: `Searching codebase: "${query}"...` });
       const { results, mode } = await codebaseIndexer.searchSemantic(Array.from(fileMap.values()), query, 6);
       return {
         mode,
@@ -229,7 +229,7 @@ When editing or creating files, ALWAYS read existing files first, then submit co
 
     if (name === 'web_search') {
       const query = String(args.query || '');
-      sendEvent('event', { type: 'searching', message: `Searching web: "${query}"...` });
+      emitEvent({ type: 'searching', message: `Searching web: "${query}"...` });
       return webSearchService.search(query, 5);
     }
 
@@ -239,21 +239,20 @@ When editing or creating files, ALWAYS read existing files first, then submit co
 
       if (!autoRunCommands) {
         const approvalId = uuidv4();
-        sendEvent('approval_required', { approvalId, command });
-        sendEvent('event', { type: 'validation_started', message: `Waiting approval for: ${command}` });
+        onApprovalRequired?.({ approvalId, command });
+        emitEvent({ type: 'validation_started', message: `Waiting approval for: ${command}` });
         const approved = await waitForApproval(approvalId, 60000);
         if (!approved) {
           return { error: 'Command execution denied or timed out waiting for user approval.' };
         }
       }
 
-      sendEvent('event', { type: 'applying', message: `Running: ${command}` });
-      const result = await runCommandCaptured(command);
-      return result;
+      emitEvent({ type: 'applying', message: `Running: ${command}` });
+      return runCommandCaptured(command, cwd);
     }
 
     if (name === 'propose_changes') {
-      sendEvent('event', { type: 'review_ready', message: 'Proposed changes ready for review.' });
+      emitEvent({ type: 'review_ready', message: 'Proposed changes ready for review.' });
       const changes = Array.isArray(args.changes) ? args.changes : [];
       changeSet = {
         id: uuidv4(),
@@ -265,7 +264,7 @@ When editing or creating files, ALWAYS read existing files first, then submit co
             let orig = fileMap.get(p)?.content;
             if (orig === undefined) {
               try {
-                orig = (await workspaceFs.readFile(p)).content;
+                orig = (await targetFs.readFile(p)).content;
               } catch {
                 orig = undefined;
               }
@@ -284,7 +283,7 @@ When editing or creating files, ALWAYS read existing files first, then submit co
     }
 
     if (name.startsWith('mcp__')) {
-      sendEvent('event', { type: 'searching', message: `Calling MCP tool ${name}...` });
+      emitEvent({ type: 'searching', message: `Calling MCP tool ${name}...` });
       try {
         return await mcpManager.callNamespacedTool(name, args);
       } catch (err: any) {
@@ -297,6 +296,7 @@ When editing or creating files, ALWAYS read existing files first, then submit co
 
   let finalText = '';
   const MAX_ITERATIONS = 10;
+  const isAborted = () => Boolean(signal?.aborted);
 
   try {
     if (provider === 'google') {
@@ -318,7 +318,7 @@ When editing or creating files, ALWAYS read existing files first, then submit co
 
       const contents: any[] = [{ role: 'user', parts: [{ text: prompt }] }];
 
-      for (let i = 0; i < MAX_ITERATIONS && !clientAborted; i++) {
+      for (let i = 0; i < MAX_ITERATIONS && !isAborted(); i++) {
         const response = await ai.models.generateContent({
           model: resolvedGoogleModel,
           contents,
@@ -331,7 +331,7 @@ When editing or creating files, ALWAYS read existing files first, then submit co
         const calls = response.functionCalls || [];
         if (response.text) {
           finalText = response.text;
-          sendEvent('event', { type: 'generating', message: 'Synthesizing response...' });
+          emitEvent({ type: 'generating', message: 'Synthesizing response...' });
         }
 
         const candidateContent = response.candidates?.[0]?.content;
@@ -381,7 +381,7 @@ When editing or creating files, ALWAYS read existing files first, then submit co
         { role: 'user', content: prompt },
       ];
 
-      for (let i = 0; i < MAX_ITERATIONS && !clientAborted; i++) {
+      for (let i = 0; i < MAX_ITERATIONS && !isAborted(); i++) {
         const r = await fetch(endpoint, {
           method: 'POST',
           headers: {
@@ -402,7 +402,7 @@ When editing or creating files, ALWAYS read existing files first, then submit co
         messages.push(msg);
         if (msg.content) {
           finalText = msg.content;
-          sendEvent('event', { type: 'generating', message: 'Synthesizing response...' });
+          emitEvent({ type: 'generating', message: 'Synthesizing response...' });
         }
 
         const toolCalls = msg.tool_calls || [];
@@ -441,7 +441,7 @@ When editing or creating files, ALWAYS read existing files first, then submit co
 
       const messages: any[] = [{ role: 'user', content: prompt }];
 
-      for (let i = 0; i < MAX_ITERATIONS && !clientAborted; i++) {
+      for (let i = 0; i < MAX_ITERATIONS && !isAborted(); i++) {
         const r = await fetch('https://api.anthropic.com/v1/messages', {
           method: 'POST',
           headers: {
@@ -465,7 +465,7 @@ When editing or creating files, ALWAYS read existing files first, then submit co
         const textBlocks = blocks.filter((b) => b.type === 'text').map((b) => b.text).join('\n');
         if (textBlocks) {
           finalText = textBlocks;
-          sendEvent('event', { type: 'generating', message: 'Synthesizing response...' });
+          emitEvent({ type: 'generating', message: 'Synthesizing response...' });
         }
 
         const toolUses = blocks.filter((b) => b.type === 'tool_use');
@@ -485,13 +485,57 @@ When editing or creating files, ALWAYS read existing files first, then submit co
       }
     }
 
-    sendEvent('result', {
+    return {
       changeSet: changeSet || undefined,
       text: finalText || (changeSet ? changeSet.description : 'Task completed.'),
-    });
+    };
   } catch (err: any) {
     console.error('Unified agent loop error:', err);
-    sendEvent('event', { type: 'failed', message: err?.message || 'Agent execution error' });
+    emitEvent({ type: 'failed', message: err?.message || 'Agent execution error' });
+    throw err;
+  }
+}
+
+export async function runUnifiedAgentLoop(options: {
+  req: any;
+  res: any;
+  provider: 'google' | 'openai' | 'anthropic' | 'xai';
+  model: string;
+  prompt: string;
+  virtualFiles: VirtualFile[];
+  autoRunCommands?: boolean;
+}) {
+  const { req, res, provider, model, prompt, virtualFiles, autoRunCommands = false } = options;
+
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream',
+    'Cache-Control': 'no-cache',
+    Connection: 'keep-alive',
+  });
+
+  const sendEvent = (type: string, data: any) => {
+    if (!res.writableEnded) {
+      res.write(`data: ${JSON.stringify({ type, data })}\n\n`);
+    }
+  };
+
+  const controller = new AbortController();
+  req.on('close', () => controller.abort());
+
+  try {
+    const result = await runHeadlessAgentLoop({
+      provider,
+      model,
+      prompt,
+      virtualFiles,
+      autoRunCommands,
+      signal: controller.signal,
+      onEvent: (ev) => sendEvent('event', ev),
+      onApprovalRequired: (payload) => sendEvent('approval_required', payload),
+    });
+
+    sendEvent('result', result);
+  } catch (err: any) {
     sendEvent('result', { text: `Error: ${err?.message || 'Agent failed'}` });
   }
 

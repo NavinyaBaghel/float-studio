@@ -52,11 +52,11 @@ interface IDEState {
   leftSidebarOpen: boolean;
   activeWorkspace: 'code' | 'agents' | 'evals';
   setActiveWorkspace: (workspace: 'code' | 'agents' | 'evals') => void;
-  activeSidebarView: 'explorer' | 'search' | 'git' | 'extensions';
+  activeSidebarView: 'explorer' | 'search' | 'git' | 'debug' | 'extensions';
   rightSidebarOpen: boolean;
   bottomPanelOpen: boolean;
   toggleLeftSidebar: () => void;
-  setActiveSidebarView: (view: 'explorer' | 'search' | 'git' | 'extensions') => void;
+  setActiveSidebarView: (view: 'explorer' | 'search' | 'git' | 'debug' | 'extensions') => void;
   toggleRightSidebar: () => void;
   toggleBottomPanel: () => void;
 

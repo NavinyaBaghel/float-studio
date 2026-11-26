@@ -36,3 +36,65 @@
   padding-left: 24px;
   opacity: 0.78;
 }
+
+@keyframes floatCubeSpin {
+  0% {
+    transform: rotateX(-28deg) rotateY(35deg) translateY(0px);
+  }
+  50% {
+    transform: rotateX(-24deg) rotateY(215deg) translateY(-4px);
+  }
+  100% {
+    transform: rotateX(-28deg) rotateY(395deg) translateY(0px);
+  }
+}
+
+.float-cube-spin {
+  animation: floatCubeSpin 14s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .float-cube-spin {
+    animation: none;
+    transform: rotateX(-28deg) rotateY(40deg);
+  }
+}
+
+/* Accessible Skip Link & Focus Utility */
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
+:where(a:any-link, button):focus-visible {
+  outline: 2px solid #a78bfa;
+  outline-offset: 2px;
+}
+
+/* Landing Subgrid Alignment with Preceding Cascade Fallback */
+.float-subgrid-card {
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+}
+
+@supports (grid-template-rows: subgrid) {
+  .float-subgrid-card {
+    grid-template-rows: subgrid;
+    grid-row: span 3;
+  }
+}
+
+@media (forced-colors: active) {
+  .float-grid-surface {
+    border: 1px solid CanvasText !important;
+    background-color: Canvas !important;
+    color: CanvasText !important;
+  }
+}

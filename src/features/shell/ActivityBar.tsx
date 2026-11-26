@@ -1,5 +1,5 @@
 import React from 'react';
-import { Files, Search, Settings, MessageSquare, Terminal, Bot, BarChart2, ShieldAlert, Cpu, Sparkles, GitBranch, Blocks, Server } from 'lucide-react';
+import { Files, Search, Settings, MessageSquare, Terminal, Bot, BarChart2, BugPlay, Cpu, Sparkles, GitBranch, Blocks, Server } from 'lucide-react';
 import { useIDEStore } from '../../store';
 import { useComposerStore } from '../../store/composerStore';
 import { cn } from '../../lib/utils';
@@ -14,7 +14,7 @@ export function ActivityBar() {
   } = useIDEStore();
   const { isOpen: composerOpen, toggleComposer } = useComposerStore();
 
-  const handleSidebarClick = (view: 'explorer' | 'search' | 'git' | 'extensions') => {
+  const handleSidebarClick = (view: 'explorer' | 'search' | 'git' | 'debug' | 'extensions') => {
     if (activeWorkspace !== 'code') setActiveWorkspace('code');
     if (leftSidebarOpen && activeSidebarView === view) {
       toggleLeftSidebar();
@@ -43,6 +43,12 @@ export function ActivityBar() {
           isActive={leftSidebarOpen && activeSidebarView === 'git'} 
           onClick={() => handleSidebarClick('git')} 
           title="Source Control" 
+        />
+        <ActivityIcon 
+          icon={BugPlay} 
+          isActive={leftSidebarOpen && activeSidebarView === 'debug'} 
+          onClick={() => handleSidebarClick('debug')} 
+          title="Run & Debug (V8 Inspector)" 
         />
         <ActivityIcon 
           icon={Blocks} 

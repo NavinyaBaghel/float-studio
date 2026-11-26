@@ -11,7 +11,12 @@ export function FileExplorer() {
   if (!projectName) return null;
 
   const handleOpenFolder = async () => {
-    const target = window.prompt('Enter local workspace folder path:', workspaceRoot || '');
+    let target: string | null = null;
+    if (window.floatDesktop?.openFolderDialog) {
+      target = await window.floatDesktop.openFolderDialog();
+    } else {
+      target = window.prompt('Enter local workspace folder path:', workspaceRoot || '');
+    }
     if (target && target.trim()) {
       try {
         await loadLocalWorkspace(target.trim());

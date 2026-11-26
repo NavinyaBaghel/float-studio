@@ -3,6 +3,7 @@ import http from 'http';
 import os from 'os';
 import { WebSocketServer, WebSocket } from 'ws';
 import { workspaceFs } from '../fs/workspaceFs';
+import { debugService } from '../debug/debugService';
 
 export interface CommandResult {
   command: string;
@@ -91,6 +92,63 @@ export function runCommandCaptured(
 export function attachWebSocketServices(httpServer: http.Server) {
   const terminalWss = new WebSocketServer({ noServer: true });
   const eventsWss = new WebSocketServer({ noServer: true });
+  const debugWss = new WebSocketServer({ noServer: true });
+
+  const broadcastDebug = (payload: any) => {
+    const raw = JSON.stringify(payload);
+    for (const client of debugWss.clients) {
+      if (client.readyState === WebSocket.OPEN) {
+        client.send(raw);
+      }
+    }
+  };
+
+  debugService.on('status', (d) => broadcastDebug({ type: 'status', ...d }));
+  debugService.on('paused', (d) => broadcastDebug({ type: 'paused', ...d }));
+  debugService.on('resumed', (d) => broadcastDebug({ type: 'resumed', ...d }));
+  debugService.on('output', (d) => broadcastDebug({ type: 'output', ...d }));
+  debugService.on('terminated', (d) => broadcastDebug({ type: 'terminated', ...d }));
+
+  debugWss.on('connection', (ws) => {
+    ws.send(JSON.stringify({ type: 'status', status: debugService.getStatus() }));
+    ws.on('message', async (raw) => {
+      let msg: any;
+      try {
+        msg = JSON.parse(raw.toString('utf-8'));
+      } catch {
+        return;
+      }
+      try {
+        if (msg.type === 'launch') {
+          await debugService.launch({
+            entryFile: String(msg.entryFile || ''),
+            breakpoints: msg.breakpoints || {},
+            stopOnEntry: msg.stopOnEntry ?? true,
+          });
+        } else if (msg.type === 'setBreakpoints') {
+          await debugService.setBreakpoints(String(msg.filePath || ''), Array.isArray(msg.lines) ? msg.lines : []);
+        } else if (msg.type === 'continue') {
+          await debugService.continue();
+        } else if (msg.type === 'pause') {
+          await debugService.pause();
+        } else if (msg.type === 'stepOver') {
+          await debugService.stepOver();
+        } else if (msg.type === 'stepInto') {
+          await debugService.stepInto();
+        } else if (msg.type === 'stepOut') {
+          await debugService.stepOut();
+        } else if (msg.type === 'stop') {
+          await debugService.stop();
+        } else if (msg.type === 'evaluate') {
+          const expr = String(msg.expression || '');
+          const res = await debugService.evaluate(expr, msg.callFrameId);
+          ws.send(JSON.stringify({ type: 'evalResult', expr, ...res }));
+        }
+      } catch (err: any) {
+        ws.send(JSON.stringify({ type: 'output', stream: 'stderr', data: err?.message || 'Debug command error' }));
+      }
+    });
+  });
 
   // Broadcast workspace file changes over /ws/events
   let debounceTimer: NodeJS.Timeout | null = null;
@@ -209,6 +267,10 @@ export function attachWebSocketServices(httpServer: http.Server) {
     } else if (pathname === '/ws/events') {
       eventsWss.handleUpgrade(request, socket, head, (ws) => {
         eventsWss.emit('connection', ws, request);
+      });
+    } else if (pathname === '/ws/debug') {
+      debugWss.handleUpgrade(request, socket, head, (ws) => {
+        debugWss.emit('connection', ws, request);
       });
     }
   });

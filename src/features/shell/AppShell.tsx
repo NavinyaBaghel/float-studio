@@ -15,6 +15,7 @@ import { AgentsWorkspace } from '../agents/AgentsWorkspace';
 import { ComposerModal } from '../composer/ComposerModal';
 import { useComposerStore } from '../../store/composerStore';
 import { GitPanel } from '../git/GitPanel';
+import { DebugPanel } from '../debug/DebugPanel';
 import { ExtensionsPanel } from '../extensions/ExtensionsPanel';
 import { WhiteboardModal } from '../extensions/tools/WhiteboardModal';
 import { MarkdownPreviewModal } from '../extensions/tools/MarkdownPreviewModal';
@@ -197,6 +198,7 @@ export function AppShell() {
                 {activeSidebarView === 'explorer' && <FileExplorer />}
                 {activeSidebarView === 'search' && <SearchPanel />}
                 {activeSidebarView === 'git' && <GitPanel />}
+                {activeSidebarView === 'debug' && <DebugPanel />}
                 {activeSidebarView === 'extensions' && <ExtensionsPanel />}
               </div>
               <div

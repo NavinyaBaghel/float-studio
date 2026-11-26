@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import os from 'os';
 import path from 'path';
@@ -10,6 +10,9 @@ import { runCommandCaptured } from '../terminal/terminalService';
 import { resolveCommandApproval } from '../agent/unifiedAgentLoop';
 import { CodeOssService } from '../codeOss/codeOssService';
 import { PieceTreeBuffer } from '../../features/editor/PieceTreeBuffer';
+import { DebugService } from '../debug/debugService';
+import { AgentOrchestrator } from '../agentOrchestrator';
+import { workspaceFs } from '../fs/workspaceFs';
 
 test('WorkspaceFS rejects path traversal, encoded %2e%2e, and protected files', async () => {
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'float-fs-test-'));
@@ -31,6 +34,7 @@ test('WorkspaceFS rejects path traversal, encoded %2e%2e, and protected files', 
   assert.equal(tree.length, 1);
   assert.equal(tree[0].name, 'src');
 
+  await wfs.close();
   await fs.rm(tmpDir, { recursive: true, force: true });
 });
 
@@ -88,4 +92,83 @@ test('CodeOssService detects cloned Code - OSS subsystems and built-in extension
   assert.equal(status.subsystems.accessibilityLayer, true);
   assert.equal(status.subsystems.localizationNls, true);
   assert.ok(status.subsystems.builtInExtensionsCount >= 60);
+});
+
+test('DebugService attaches V8 Inspector, hits breakpoint, inspects locals, and evaluates', async () => {
+  const relScript = '.float-debug-test.cjs';
+  const absScript = path.join(workspaceFs.getRoot(), relScript);
+  await fs.writeFile(
+    absScript,
+    [
+      'function compute(x) {',
+      '  const y = x * 2;',
+      '  return y + 1;',
+      '}',
+      'console.log(compute(21));',
+    ].join('\n'),
+    'utf-8'
+  );
+
+  const dbg = new DebugService();
+  try {
+    let sawEntryPause = false;
+    const hitBreakpoint = new Promise<{ callFrames: any[]; variables: any[] }>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Timed out waiting for V8 breakpoint')), 8000);
+      dbg.on('paused', async (payload) => {
+        try {
+          const top = payload.callFrames?.[0];
+          if (!sawEntryPause) {
+            sawEntryPause = true;
+            await dbg.setBreakpoints(relScript, [3]);
+            await dbg.continue();
+            return;
+          }
+          if (top && top.filePath.includes(relScript) && top.line === 3) {
+            clearTimeout(timer);
+            resolve(payload);
+          } else {
+            await dbg.continue();
+          }
+        } catch (err) {
+          clearTimeout(timer);
+          reject(err);
+        }
+      });
+    });
+
+    await dbg.launch({ entryFile: relScript, stopOnEntry: true });
+    const paused = await hitBreakpoint;
+    assert.equal(paused.callFrames[0].functionName, 'compute');
+    assert.equal(paused.callFrames[0].line, 3);
+    assert.ok(paused.variables.some((v) => v.name === 'y' && v.value === '42'));
+
+    const evalRes = await dbg.evaluate('y + 8', paused.callFrames[0].callFrameId);
+    assert.equal(evalRes.isError, undefined);
+    assert.equal(evalRes.result, '50');
+  } finally {
+    await dbg.stop();
+    await fs.unlink(absScript).catch(() => {});
+  }
+});
+
+test('AgentOrchestrator creates isolated worktree/sandbox and cleans it up cleanly', async () => {
+  const orchestrator = new AgentOrchestrator();
+  const taskId = 'test-worktree-1234';
+  const wt = await orchestrator.createWorktree(taskId);
+  try {
+    assert.ok(wt.worktreePath.includes(taskId.slice(0, 8)));
+    const stat = await fs.stat(wt.worktreePath);
+    assert.equal(stat.isDirectory(), true);
+  } finally {
+    await orchestrator.cleanupWorktree({
+      worktreePath: wt.worktreePath,
+      branch: wt.branch,
+      isGitWorktree: wt.isGitWorktree,
+    });
+  }
+  await assert.rejects(() => fs.stat(wt.worktreePath));
+});
+
+after(async () => {
+  await workspaceFs.close();
 });

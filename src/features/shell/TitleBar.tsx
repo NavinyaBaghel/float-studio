@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { useIDEStore } from '../../store';
 import { useComposerStore } from '../../store/composerStore';
+import { FloatLogoMark } from '../../components/FloatLogo';
 import { cn } from '../../lib/utils';
 
 export function TitleBar() {
@@ -29,7 +30,12 @@ export function TitleBar() {
   const { isOpen: composerOpen, toggleComposer } = useComposerStore();
 
   const handleOpenFolder = async () => {
-    const target = window.prompt('Open local workspace folder:', workspaceRoot || '');
+    let target: string | null = null;
+    if (window.floatDesktop?.openFolderDialog) {
+      target = await window.floatDesktop.openFolderDialog();
+    } else {
+      target = window.prompt('Open local workspace folder:', workspaceRoot || '');
+    }
     if (target && target.trim()) {
       try {
         await loadLocalWorkspace(target.trim());
@@ -44,9 +50,7 @@ export function TitleBar() {
       {/* Left: Brand & Active Workspace */}
       <div className="flex items-center gap-2.5 min-w-0">
         <div className="flex items-center gap-1.5">
-          <div className="w-4 h-4 rounded-sm bg-gradient-to-br from-purple-500 to-indigo-600 flex items-center justify-center shadow-sm">
-            <div className="w-1.5 h-1.5 bg-white rounded-[1px] rotate-45" />
-          </div>
+          <FloatLogoMark size={18} />
           <span className="text-xs font-semibold text-white tracking-tight">Float</span>
         </div>
 

@@ -35,6 +35,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
     anthropic: '',
     xai: '',
     deepseek: '',
+    github: '',
     ollamaUrl: '',
   });
   const [keysSaved, setKeysSaved] = useState(false);
@@ -60,6 +61,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
       anthropic: localStorage.getItem('float_byok_anthropic') || '',
       xai: localStorage.getItem('float_byok_xai') || '',
       deepseek: localStorage.getItem('float_byok_deepseek') || '',
+      github: localStorage.getItem('float_byok_github') || '',
       ollamaUrl: localStorage.getItem('float_byok_ollama_url') || 'http://localhost:11434',
     });
   }, [files]);
@@ -89,6 +91,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
     localStorage.setItem('float_byok_anthropic', keys.anthropic.trim());
     localStorage.setItem('float_byok_xai', keys.xai.trim());
     localStorage.setItem('float_byok_deepseek', keys.deepseek.trim());
+    localStorage.setItem('float_byok_github', keys.github.trim());
     localStorage.setItem('float_byok_ollama_url', keys.ollamaUrl.trim());
 
     setKeysSaved(true);
@@ -307,6 +310,12 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
                   value={keys.deepseek}
                   placeholder="sk-..."
                   onChange={(v) => setKeys({ ...keys, deepseek: v })}
+                />
+                <KeyField
+                  label="GitHub Personal Access Token (PR Reviews & Merge)"
+                  value={keys.github}
+                  placeholder="ghp_..."
+                  onChange={(v) => setKeys({ ...keys, github: v })}
                 />
                 <KeyField
                   label="Local Ollama / OpenAI-Compatible Endpoint"

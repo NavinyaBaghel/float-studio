@@ -4,6 +4,7 @@ import { AuthModal } from '../auth/AuthModal';
 import { useState } from 'react';
 import { ArrowRight, Download, ChevronRight, X } from 'lucide-react';
 import { v4 as uuidv4 } from 'uuid';
+import { FloatCubeLogo, FloatLogoMark } from '../../components/FloatLogo';
 
 export function LandingPage() {
   const { setProject } = useIDEStore();
@@ -96,9 +97,7 @@ export function LandingPage() {
       <nav className="fixed top-0 left-0 right-0 z-50 flex items-center justify-between px-6 py-4 bg-[#0F0F0B]/80 backdrop-blur-md">
         <div className="flex items-center gap-8">
           <div className="flex items-center gap-2 cursor-pointer" onClick={handleStart}>
-            <div className="w-5 h-5 bg-white rounded-sm flex items-center justify-center transform rotate-45">
-              <div className="w-2.5 h-2.5 bg-[#0F0F0B] rounded-sm transform -rotate-45" />
-            </div>
+            <FloatLogoMark size={22} />
             <span className="font-bold text-lg tracking-tight uppercase">Float Studio</span>
           </div>
           <div className="hidden md:flex items-center gap-6 text-sm font-medium text-[#A1A1AA]">
@@ -122,10 +121,15 @@ export function LandingPage() {
 
       {/* Hero Section */}
       <main className="pt-32 pb-20 px-6 max-w-6xl mx-auto flex flex-col items-start text-left">
-        <h1 className="text-4xl md:text-5xl font-medium tracking-tight mb-8 leading-[1.1] max-w-2xl text-white">
-          Float Studio is your next-gen AI editor<br className="hidden md:block" />
-          with all Cursor capabilities built-in.
-        </h1>
+        <div className="w-full flex flex-col-reverse md:flex-row md:items-center md:justify-between gap-8 mb-8">
+          <h1 className="text-4xl md:text-5xl font-medium tracking-tight leading-[1.1] max-w-2xl text-white">
+            Float Studio is your next-gen AI editor<br className="hidden md:block" />
+            with all Cursor capabilities built-in.
+          </h1>
+          <div className="shrink-0 flex items-center justify-center md:pr-6">
+            <FloatCubeLogo size={76} interactive />
+          </div>
+        </div>
         <div className="flex items-center gap-4 mb-24">
           <button 
             onClick={handleStart}
