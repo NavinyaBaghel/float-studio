@@ -1,0 +1,18 @@
+diff --git a/src/features/dashboard/Dashboard.tsx b/src/features/dashboard/Dashboard.tsx
+--- a/src/features/dashboard/Dashboard.tsx
++++ b/src/features/dashboard/Dashboard.tsx
+@@ -303,10 +303,13 @@
+           {/* New Chat Button */}
+           <button
+             onClick={() => {
+               setActiveChatId(null);
+               setActiveTab('new-chat');
+               setPrompt('');
++              window.history.pushState({}, '', '/');
+               window.dispatchEvent(new PopStateEvent('popstate'));
+-              if (textareaRef.current) textareaRef.current.focus();
++              window.requestAnimationFrame(() => {
++                textareaRef.current?.focus();
++              });
+             }}
+             title="New Chat"
