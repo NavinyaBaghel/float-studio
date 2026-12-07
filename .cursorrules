@@ -1,6 +1,4 @@
 # Float Studio / Cursor Rules (.cursorrules)
-# https://github.com/hemarbaghel-ux/float-studio
-
 ## Architecture & Code Guidelines
 - Framework: React 19 + TypeScript + Vite + Tailwind CSS v4.
 - State: Zustand store slices with clean immutable updates.
