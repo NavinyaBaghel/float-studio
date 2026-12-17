@@ -206,7 +206,7 @@ describe('Host Grant Checking', () => {
 });
 
 describe('Capability Tokens', () => {
-	const grant: CapabilityGrant = {
+	let grant: CapabilityGrant = {
 		capability: 'fs.read',
 		extensionId: 'publisher.myext',
 		scope: { paths: ['workspace:*'] },
@@ -220,11 +220,12 @@ describe('Capability Tokens', () => {
 
 	beforeEach(() => {
 		nonce = generateNonce();
+		grant.grantId = `grant-${nonce}`;
 	});
 
 	afterEach(() => {
 		// Clear revocation list
-		revokeGrant('grant-123'); // Ensure clean state
+		revokeGrant(grant.grantId); // Each test uses its own grant ID.
 	});
 
 	it('should create a valid token', () => {
@@ -278,8 +279,10 @@ describe('Capability Tokens', () => {
 
 	it('should reject token with invalid signature', () => {
 		const token = createCapabilityToken(grant, nonce);
-		// Tamper with token
-		const tampered = token.slice(0, -1) + 'X';
+		// Mutate the HMAC itself rather than an unused base64url padding bit.
+		const parsed = JSON.parse(Buffer.from(token.slice('flt_cap_'.length), 'base64url').toString('utf8'));
+		parsed.sig = (parsed.sig[0] === 'A' ? 'B' : 'A') + parsed.sig.slice(1);
+		const tampered = 'flt_cap_' + Buffer.from(JSON.stringify(parsed)).toString('base64url');
 		const result = validateCapabilityToken(tampered, 'fs.read', 'publisher.myext');
 		expect(result.valid).toBe(false);
 		expect(result.error).toBe('invalid_signature');

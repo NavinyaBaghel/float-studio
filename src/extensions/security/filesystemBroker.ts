@@ -321,7 +321,7 @@ export class FilesystemBroker implements IFilesystemBroker {
 
 		// Validate against grant
 		const scope = grant.scope;
-		if (!isPathGranted(scope, realPath)) {
+		if (!isPathGranted(scope, realPath, { workspaceRoot: this.workspaceRoot, configRoot: this.configRoot, tempRoot: this.tempRoot })) {
 			return { ok: false, error: `Path not within granted scope: ${realPath}` };
 		}
 

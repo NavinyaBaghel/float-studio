@@ -15,10 +15,10 @@ import {
 	INetworkBroker,
 	NetworkRequestOptions,
 	NetworkHostAllow,
-	CapabilityDefinition,
-	JSONSchema
+	CapabilityDefinition
 } from './extensionSecurityTypes.js';
-import { getCapabilityDefinition, isHostGranted, normalizeScope } from './capabilities.js';
+import { getCapabilityDefinition, isHostGranted, normalizeScope, validateAgainstSchema } from './capabilities.js';
+export { validateAgainstSchema } from './capabilities.js';
 
 /**
  * Network broker implementation.
@@ -107,6 +107,13 @@ export class NetworkBroker implements INetworkBroker {
 			return { ok: false, error: { code: 'TLS_REQUIRED', message: 'TLS required for this host' } };
 		}
 
+		// Reject invalid names and control characters rather than silently dropping headers.
+		for (const [name, value] of Object.entries(headers)) {
+			if (!this.isValidHeaderName(name) || typeof value !== 'string' || /[\r\n\0-\x08\x0B\x0C\x0E-\x1F\x7F]/.test(value)) {
+				return { ok: false, error: { code: 'INVALID_HEADER', message: 'Invalid HTTP header name or value' } };
+			}
+		}
+
 		// Prepare request
 		const requestHeaders = new Headers();
 		// Set default headers
@@ -114,9 +121,7 @@ export class NetworkBroker implements INetworkBroker {
 		requestHeaders.set('Accept', '*/*');
 		// Add custom headers (validate names)
 		for (const [key, value] of Object.entries(headers)) {
-			if (this.isValidHeaderName(key)) {
-				requestHeaders.set(key, value);
-			}
+			requestHeaders.set(key, value);
 		}
 		// Remove headers that broker controls
 		requestHeaders.delete('host');
@@ -301,103 +306,4 @@ function matchHostPattern(pattern: string, host: string): boolean {
 		return host.endsWith(suffix) && host !== suffix.slice(1); // sub.example.com matches, example.com does not
 	}
 	return false;
-}
-
-/**
- * Validate a value against a JSON schema (simplified).
- */
-export function validateAgainstSchema(value: unknown, schema: JSONSchema): ValidationResult {
-	const errors: Array<{ path: string; message: string; expected?: string; actual?: string }> = [];
-
-	function check(v: unknown, s: JSONSchema, path: string): void {
-		if (s.type === 'object') {
-			if (typeof v !== 'object' || v === null || Array.isArray(v)) {
-				errors.push({ path, message: 'Expected object', expected: 'object', actual: typeof v });
-				return;
-			}
-			const obj = v as Record<string, unknown>;
-			if (s.required) {
-				for (const req of s.required) {
-					if (!(req in obj)) {
-						errors.push({ path: `${path}.${req}`, message: `Required property missing`, expected: req, actual: 'undefined' });
-					}
-				}
-			}
-			if (s.properties) {
-				for (const [key, propSchema] of Object.entries(s.properties)) {
-					if (key in obj) {
-						check(obj[key], propSchema, `${path}.${key}`);
-					}
-				}
-			}
-			if (s.additionalProperties === false) {
-				const allowedKeys = new Set([...(s.required ?? []), ...Object.keys(s.properties ?? {})]);
-				for (const key of Object.keys(obj)) {
-					if (!allowedKeys.has(key)) {
-						errors.push({ path: `${path}.${key}`, message: 'Additional properties not allowed', expected: 'allowed keys only', actual: key });
-					}
-				}
-			}
-		} else if (s.type === 'array') {
-			if (!Array.isArray(v)) {
-				errors.push({ path, message: 'Expected array', expected: 'array', actual: typeof v });
-				return;
-			}
-			if (s.items) {
-				for (let i = 0; i < v.length; i++) {
-					check(v[i], s.items, `${path}[${i}]`);
-				}
-			}
-		} else if (s.type === 'string') {
-			if (typeof v !== 'string') {
-				errors.push({ path, message: 'Expected string', expected: 'string', actual: typeof v });
-				return;
-			}
-			if (s.minLength !== undefined && v.length < s.minLength) {
-				errors.push({ path, message: `String too short (min ${s.minLength})`, expected: `>=${s.minLength}`, actual: String(v.length) });
-			}
-			if (s.maxLength !== undefined && v.length > s.maxLength) {
-				errors.push({ path, message: `String too long (max ${s.maxLength})`, expected: `<=${s.maxLength}`, actual: String(v.length) });
-			}
-			if (s.pattern && !new RegExp(s.pattern).test(v)) {
-				errors.push({ path, message: `String does not match pattern`, expected: s.pattern, actual: v });
-			}
-			if (s.enum && !s.enum.includes(v)) {
-				errors.push({ path, message: `Value not in enum`, expected: s.enum.join(', '), actual: v });
-			}
-			if (s.format === 'uri' && !isValidUri(v)) {
-				errors.push({ path, message: `Invalid URI`, expected: 'valid URI', actual: v });
-			}
-		} else if (s.type === 'number') {
-			if (typeof v !== 'number' || !Number.isFinite(v)) {
-				errors.push({ path, message: 'Expected number', expected: 'number', actual: typeof v });
-				return;
-			}
-			if (s.minimum !== undefined && v < s.minimum) {
-				errors.push({ path, message: `Number too small (min ${s.minimum})`, expected: `>=${s.minimum}`, actual: String(v) });
-			}
-			if (s.maximum !== undefined && v > s.maximum) {
-				errors.push({ path, message: `Number too large (max ${s.maximum})`, expected: `<=${s.maximum}`, actual: String(v) });
-			}
-		} else if (s.type === 'boolean') {
-			if (typeof v !== 'boolean') {
-				errors.push({ path, message: 'Expected boolean', expected: 'boolean', actual: typeof v });
-			}
-		}
-	}
-
-	check(value, schema, '');
-	return { valid: errors.length === 0, errors: errors.length > 0 ? errors : undefined };
-}
-
-/**
- * Validate URI format.
- */
-function isValidUri(uri: string): boolean {
-	try {
-		const parsed = new URL(uri);
-		return parsed.protocol === 'http:' || parsed.protocol === 'https:';
-	} catch {
-		return false;
-	}
 }

@@ -24,12 +24,13 @@ describe('FilesystemBroker', () => {
 		testConfig = await fs.mkdtemp(join(tmpdir(), 'float-test-config-'));
 		testTemp = await fs.mkdtemp(join(tmpdir(), 'float-test-temp-'));
 
-		// Create test files
+		// Create test files and parent directories deterministically.
+		await fs.mkdir(join(testWorkspace, 'src'), { recursive: true });
 		await fs.writeFile(join(testWorkspace, 'file.txt'), 'Hello Workspace');
-		await fs.writeFile(join(testWorkspace, 'src', 'main.ts'), 'console.log("main");', { recursive: true });
+		await fs.writeFile(join(testWorkspace, 'src', 'main.ts'), 'console.log("main");');
 		await fs.mkdir(join(testWorkspace, 'empty-dir'), { recursive: true });
 
-		await fs.writeFile(join(testConfig, 'settings.json'), '{"theme": "dark"}', { recursive: true });
+		await fs.writeFile(join(testConfig, 'settings.json'), '{"theme": "dark"}');
 
 		broker = new FilesystemBroker(testWorkspace, testConfig, testTemp);
 

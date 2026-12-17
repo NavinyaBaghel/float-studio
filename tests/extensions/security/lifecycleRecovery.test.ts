@@ -13,7 +13,7 @@ import {
 	FloatExtensionSecurityPlatform,
 	FileAuditLogger
 } from '../../../src/extensions/security/floatExtensionPlatform.js';
-import { ExtensionTrustTier, DEFAULT_TIER3_RESOURCE_LIMITS } from '../../../src/extensions/security/extensionSecurityTypes.js';
+import { ExtensionTrustTier, SandboxedExtensionHostKind, DEFAULT_TIER3_RESOURCE_LIMITS } from '../../../src/extensions/security/extensionSecurityTypes.js';
 import { revokeGrant, validateCapabilityToken, createCapabilityToken } from '../../../src/extensions/security/tokenValidator.js';
 
 describe('Extension Lifecycle and Recovery', () => {
@@ -57,7 +57,7 @@ describe('Extension Lifecycle and Recovery', () => {
 			// Simulate an active session by adding to internal map
 			// In real implementation, this would be created by activateTier3Extension
 			const session = {
-				config: { extensionId: 'test.ext' },
+				config: { extensionId: 'test.ext', sandboxKind: SandboxedExtensionHostKind.LinuxSystemdBwrap },
 				capabilityGrants: new Map([
 					['fs.read', { grantId: 'grant-1', capability: 'fs.read' }],
 					['net.connect', { grantId: 'grant-2', capability: 'net.connect' }]
@@ -204,11 +204,13 @@ describe('Extension Lifecycle and Recovery', () => {
 		it('should terminate all extensions on platform shutdown', async () => {
 			// Add mock sessions
 			(platform as any).sessions.set('ext1', {
+				config: { extensionId: 'ext1', sandboxKind: SandboxedExtensionHostKind.LinuxSystemdBwrap },
 				launcher: { terminate: vi.fn().mockResolvedValue(undefined), forceKill: vi.fn().mockResolvedValue(undefined) },
 				pid: 1111,
 				capabilityGrants: new Map([['fs.read', { grantId: 'g1' }]])
 			});
 			(platform as any).sessions.set('ext2', {
+				config: { extensionId: 'ext2', sandboxKind: SandboxedExtensionHostKind.LinuxSystemdBwrap },
 				launcher: { terminate: vi.fn().mockResolvedValue(undefined), forceKill: vi.fn().mockResolvedValue(undefined) },
 				pid: 2222,
 				capabilityGrants: new Map([['net.connect', { grantId: 'g2' }]])
@@ -253,7 +255,7 @@ describe('Credential Isolation', () => {
 		await fs.rm(auditLogDir, { recursive: true, force: true });
 	});
 
-	it('should not expose host credentials to extension grants', () => {
+	it('should not expose host credentials to extension grants', async () => {
 		// The filesystem broker only grants access to:
 		// - workspace:* (current workspace)
 		// - config:* (extension's own config directory)
@@ -284,7 +286,7 @@ describe('Credential Isolation', () => {
 		];
 
 		for (const path of secretPaths) {
-			const result = broker.resolvePath(grant, path);
+			const result = await broker.resolvePath(grant, path);
 			expect(result.ok).toBe(false);
 		}
 	});

@@ -159,7 +159,7 @@ export function validateCapabilityToken(
 
 	// Check revocation
 	const revokedAt = revokedGrants.get(parsed.grant);
-	if (revokedAt && revokedAt > parsed.iat) {
+	if (revokedAt !== undefined) {
 		return { valid: false, error: 'revoked' };
 	}
 
