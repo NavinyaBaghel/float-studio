@@ -83,6 +83,9 @@ export interface JSONSchema {
 	minLength?: number;
 	maxLength?: number;
 	additionalProperties?: boolean | JSONSchema;
+	propertyNames?: JSONSchema;
+	maxProperties?: number;
+	maxItems?: number;
 }
 
 /**
