@@ -91,8 +91,7 @@ jobs:
         run: npx vitest run tests/extensions/security/ --reporter=verbose
 
   build-windows-native-launcher:
-    name: Build Windows native AppContainer launcher
-    if: ${{ hashFiles('src/extensions/security/native/Cargo.toml') != '' }}
+    name: Windows native AppContainer launcher build (when source is published)
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -101,17 +100,34 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Detect committed native launcher source
+        id: native-source
+        shell: pwsh
+        run: |
+          $manifest = "src/extensions/security/native/Cargo.toml"
+          $rustSource = "src/extensions/security/native/src/main.rs"
+          if ((Test-Path $manifest) -and (Test-Path $rustSource)) {
+            "available=true" >> $env:GITHUB_OUTPUT
+            Write-Output "Native launcher source is present."
+          } else {
+            "available=false" >> $env:GITHUB_OUTPUT
+            Write-Warning "Native launcher source is not present in this commit. AppContainer native build is NOT VERIFIED."
+          }
+
       - name: Setup Rust MSVC toolchain
+        if: steps.native-source.outputs.available == 'true'
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-msvc
 
       - name: Configure MSVC developer environment
+        if: steps.native-source.outputs.available == 'true'
         uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
 
       - name: Build and test Rust launcher
+        if: steps.native-source.outputs.available == 'true'
         shell: pwsh
         run: |
           cargo test --manifest-path src/extensions/security/native/Cargo.toml --target x86_64-pc-windows-msvc
@@ -121,6 +137,7 @@ jobs:
           Get-FileHash $exe.FullName -Algorithm SHA256 | Format-List
 
       - name: Compile C++ fallback
+        if: steps.native-source.outputs.available == 'true'
         shell: pwsh
         run: |
           $source = "src/extensions/security/native/win32-launcher.cpp"
@@ -130,7 +147,14 @@ jobs:
             Get-FileHash "win32-launcher.exe" -Algorithm SHA256 | Format-List
           }
 
+      - name: Report native launcher status
+        if: steps.native-source.outputs.available != 'true'
+        shell: pwsh
+        run: |
+          "Windows native AppContainer launcher: NOT VERIFIED (native source absent from this commit)." >> $env:GITHUB_STEP_SUMMARY
+
       - name: Upload native launcher artifacts
+        if: steps.native-source.outputs.available == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: float-windows-native-launcher
