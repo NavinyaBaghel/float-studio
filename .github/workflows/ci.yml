@@ -152,6 +152,7 @@ jobs:
         shell: pwsh
         run: |
           "Windows native AppContainer launcher: NOT VERIFIED (native source absent from this commit)." >> $env:GITHUB_STEP_SUMMARY
+          throw "Cannot accept this PR until the Windows native launcher source is committed and compiled."
 
       - name: Upload native launcher artifacts
         if: steps.native-source.outputs.available == 'true'
