@@ -1,22 +1,8 @@
 {
   "firestore": {
-    "database": "(default)",
-    "location": "asia-south1",
+    "databaseId": "ai-studio-float-2283c702-aaaf-4dae-a584-59f0401da1ae",
     "rules": "firestore.rules",
-    "indexes": "firestore.indexes.json"
-  },
-  "hosting": {
-    "public": "dist",
-    "ignore": [
-      "firebase.json",
-      "**/.*",
-      "**/node_modules/**"
-    ],
-    "rewrites": [
-      {
-        "source": "**",
-        "destination": "/index.html"
-      }
-    ]
+    "edition": "ENTERPRISE",
+    "dataAccessMode": "FIRESTORE_NATIVE"
   }
 }

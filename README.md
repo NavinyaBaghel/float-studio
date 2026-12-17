@@ -1,80 +1,95 @@
-# Float Studio (`float-studio`)
+# FLOAT AI — Developer Platform & IDE
 
-> Production-complete AI-first Code Studio & Editor with multi-model engine, Composer agent workflows, and native Monaco intelligence.
-
----
-
-## ⚡ Float Features & Capabilities
-
-### 1. Float Tab (AI Inline Code Completion)
-- **Native Ghost Text**: Integrated with Monaco's `registerInlineCompletionsProvider` to deliver ultra-low latency predictive code continuations.
-- **Keyboard Navigation**: Press `Tab` to accept suggestions, `Esc` or continue typing to dismiss.
-- **Configurable**: Toggleable on/off via the status bar or Settings.
-
-### 2. Float Inline Edit (`Cmd/Ctrl + K`)
-- **Float AI Refactoring Widget**: Press `Cmd/Ctrl + K` in the editor over any line or selection.
-- **Streaming Replacements**: Enter natural language instructions (e.g. *"Refactor into async/await"*, *"Add strict TypeScript types"*).
-- **Inline Diff Preview**: View additions and deletions, then press `Enter` to accept or `Esc` to reject.
-
-### 3. Float Composer (`Cmd/Ctrl + I`)
-- **Multi-File Agent Powerhouse**: Docked or floating modal to build, refactor, and generate entire features across multiple files simultaneously.
-- **Checkpoints & Snapshots**: Automated workspace snapshots before every run with one-click `Restore Checkpoint` undo history.
-- **Live Multi-File Diff Cards**: Review syntax-highlighted diffs per file with individual `Accept` / `Reject` or global `Accept All` / `Reject All`.
-
-### 4. `@` Context Mentions Engine
-- Triggered by typing `@` in Chat, Composer, or Inline Edit:
-  - `@Files` & `@Folders`: Reference specific workspace files or directories.
-  - `@Codebase`: Query the entire semantic index.
-  - `@Git`: Inject workspace git status and changed files.
-  - `@Terminal`: Attach recent terminal outputs and logs.
-  - `@Problems`: Inject compiler & linter diagnostics.
-  - `@Docs` & `@Web`: Attach external documentation and references.
-
-### 5. Codebase Indexing & Semantic Search
-- **BM25 & Trigram Tokenizer**: High-speed chunking and relevance ranking across all project files.
-- **Fast Code Search API**: Powers `@Codebase` context retrieval.
-
-### 6. Project Rules (`.cursorrules` & `.floatrules`)
-- Automatic detection of `.cursorrules` in project root.
-- System-prompt injection across all AI workflows (Tab, Edit, Composer, Chat).
-- Dedicated in-IDE editor and template library in Settings.
-
-### 7. Terminal AI & "Fix with AI" Diagnostics
-- **Interactive Terminal**: Real-time command execution, history recall, and output inspection.
-- **Terminal Cmd+K**: Natural language to shell command generator.
-- **Instant "Fix with AI"**: One-click action on any terminal error or compiler problem that opens Composer pre-loaded with the error and stack trace.
-
-### 8. Multi-Model Provider & BYOK Architecture
-- **Supported Providers**: Google Gemini (Flash, Pro), OpenAI (GPT-4o, o1, o3-mini), Anthropic (Claude 3.7 Sonnet, 3.5 Sonnet), xAI (Grok 3, Grok 2), DeepSeek (V3, R1), and Local Ollama.
-- **BYOK (Bring Your Own Key)**: Direct local storage persistence and per-request secure header injection.
-
-### 9. Git Source Control & Status Bar
-- Visual change tracking (`M` Modified, `U` Untracked, `D` Deleted).
-- **AI Commit Message Generator**: 1-click generation of conventional commit messages based on diffs.
-- **Cursor Status Bar**: Branch status, error indicators, Cursor Tab toggle, model selector, and language stats.
+FLOAT AI is an AI-powered software development environment combining a Monaco code editor, server-side OpenAI model routing, structured code-change review, Git workflows, and durable Firestore project state.
 
 ---
 
-## 🛠️ Getting Started
+## Runtime Requirements
 
-### Prerequisites
-- Node.js 18+
-- npm or bun
+- **Node.js**: `22.x` (enforced in `package.json` `engines`, `.github/workflows/ci.yml`, and `Dockerfile`)
+- **Git**: Required on the host or container for worktree isolation, branch creation, commit, and remote push workflows.
+- **Docker** *(optional)*: Required only if using containerized terminal sandboxes (`node-pty` + Docker) or building production container images.
 
-### Local Development
-```bash
-# 1. Install dependencies
-npm install
+---
 
-# 2. Configure environment (optional, or use BYOK in-app)
-cp .env.example .env.local
+## Quick Start (Local Development)
 
-# 3. Start development server
-npm run dev
-```
+1. **Install dependencies:**
+   ```bash
+   npm ci
+   ```
 
-### Production Build
+2. **Configure environment variables:**
+   ```bash
+   cp .env.example .env
+   ```
+   Configure `OPENAI_API_KEY` on the server for real model requests. Configure Firebase Admin credentials when using cloud persistence. Do not place provider credentials in browser code or commit them.
+
+3. **Start the development server:**
+   - **Recommended (Full Stack with Vite HMR + Express API):**
+     ```bash
+     npm run dev:all
+     ```
+     Spawns the Express API server (Port 3000) and the Vite frontend with Hot Module Replacement (Port 5173, reverse-proxying `/api` to Port 3000).
+
+   - **Integrated Dev Server (Single Port 3000):**
+     ```bash
+     npm run dev
+     ```
+
+   - **Backend API Server Only:**
+     ```bash
+     npm run dev:server
+     ```
+
+---
+
+## Production Build & Execution
+
+Build the Vite frontend (`dist/`) and Express server bundles (`dist/server.cjs` and `dist/server.js`):
+
 ```bash
 npm run build
-npm start
 ```
+
+- **Start the production web/API server:**
+  ```bash
+  npm start
+  # Runs: node dist/server.cjs
+  ```
+
+> **Production Durable State Note (`NODE_ENV=production`)**:
+> In production, FLOAT requires valid Firebase Admin credentials (`FIREBASE_SERVICE_ACCOUNT_JSON` or Application Default Credentials). If Firestore Admin credentials are missing when `NODE_ENV=production`, stateful API routes fail closed with HTTP `503` (`code: "NOT_CONFIGURED"`) instead of falling back to ephemeral in-memory storage.
+
+---
+
+## Docker Deployment
+
+The repository includes a multi-stage `Dockerfile` based on `node:22-bookworm-slim` with `git` installed, running as the non-root `node` user, and exposing a `HEALTHCHECK` against `/api/health`.
+
+- **Build and run the web/API server image:**
+  ```bash
+  docker build --target runtime -t float-studio:web .
+  docker run -p 3000:3000 --env-file .env float-studio:web
+  ```
+
+---
+
+## Git & GitHub Push Workflow
+
+FLOAT provides server-side Git and GitHub branch/commit/PR integration (`src/server/git/gitPrService.ts`):
+- Secret scanning blocks commits containing leaked credentials (`sk-`, `ghp_`, `AIza`, `AKIA`, PEM private keys).
+- Protected branches (`main`, `master`, `production`, `release`) cannot be overwritten directly; changes are pushed to isolated feature branches (`float/...`) using the user's server-stored GitHub OAuth token and opened as Pull Requests.
+
+---
+
+## Verification & Testing
+
+- **Typecheck:**
+  ```bash
+  npm run lint
+  ```
+- **Full verification suite (including all `scripts/testPhase*.ts` tests):**
+  ```bash
+  npm test
+  ```

@@ -3,18 +3,75 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <link rel="apple-touch-icon" href="/float-logo.jpg" />
-    <title>Float Studio — AI-Native Code Editor</title>
-    <meta name="description" content="Float Studio: AI-native IDE with autonomous multi-file agents, Tab completions, MCP servers, and live workspace tooling." />
-    <meta property="og:title" content="Float Studio — AI-Native Code Editor" />
-    <meta property="og:description" content="Float Studio: AI-native IDE with autonomous multi-file agents, Tab completions, MCP servers, and live workspace tooling." />
+    <title>FLOAT AI</title>
+    <link rel="icon" type="image/png" href="/assets/float-logo.png" />
+    <link rel="apple-touch-icon" href="/assets/float-logo.png" />
+    <meta name="description" content="FLOAT is your AI-powered development environment and coding agent for building ambitious software." />
+    <meta property="og:title" content="FLOAT AI" />
+    <meta property="og:description" content="FLOAT is your AI-powered development environment and coding agent for building ambitious software." />
     <meta property="og:type" content="website" />
+    <meta property="og:image" content="/assets/float-logo.png" />
     <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="FLOAT AI" />
+    <meta name="twitter:description" content="FLOAT is your AI-powered development environment and coding agent for building ambitious software." />
+    <meta name="twitter:image" content="/assets/float-logo.png" />
+    <script>
+      (function() {
+        try {
+          var saved = localStorage.getItem('float_theme') || 'dark';
+          var resolved = saved;
+          if (saved === 'system') {
+            resolved = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+          }
+          if (resolved === 'dark') {
+            document.documentElement.classList.add('dark');
+            document.documentElement.classList.remove('light');
+            document.documentElement.setAttribute('data-theme', 'dark');
+          } else {
+            document.documentElement.classList.remove('dark');
+            document.documentElement.classList.add('light');
+            document.documentElement.setAttribute('data-theme', 'light');
+          }
+        } catch (e) {}
+
+        function isBenignCancellation(reason) {
+          if (!reason) return false;
+          if (reason.type === 'cancelation' || reason.type === 'cancelled' || reason.name === 'AbortError') return true;
+          if (reason.msg === 'operation is manually canceled' || reason.message === 'operation is manually canceled') return true;
+          var msg = typeof reason === 'string' ? reason : (reason.message || reason.msg || '');
+          if (!msg && typeof reason === 'object') {
+            try { msg = JSON.stringify(reason); } catch (_) {}
+          }
+          return /operation is manually canceled/i.test(msg) || /cancelation/i.test(msg) || /AbortError/i.test(msg);
+        }
+
+        window.addEventListener('unhandledrejection', function(event) {
+          try {
+            if (isBenignCancellation(event.reason)) {
+              event.preventDefault();
+              event.stopPropagation();
+              if (event.stopImmediatePropagation) event.stopImmediatePropagation();
+              return true;
+            }
+          } catch (e) {}
+        }, true);
+
+        window.addEventListener('error', function(event) {
+          try {
+            var err = event.error || event.message;
+            if (isBenignCancellation(err) || isBenignCancellation(event.error)) {
+              event.preventDefault();
+              event.stopPropagation();
+              if (event.stopImmediatePropagation) event.stopImmediatePropagation();
+              return true;
+            }
+          } catch (e) {}
+        }, true);
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
-

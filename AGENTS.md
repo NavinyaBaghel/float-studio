@@ -1,52 +1,65 @@
-# AGENTS.md — Float Autonomous Agent Guidelines
+# CLAUDE.md
 
-## 1. Overview
-Float Studio operates with full autonomous agent capabilities mirroring Cursor AI Code Editor. Autonomous agents in Float can execute multi-file edits, run terminal commands, leverage Plan mode, search external knowledge with `@web`, and inspect live user interfaces with `@browser` (Computer Use).
+Behavioral guidelines to reduce common LLM coding mistakes. Merge with project-specific instructions as needed.
 
----
+**Tradeoff:** These guidelines bias toward caution over speed. For trivial tasks, use judgment.
 
-## 2. Agent Principles & Modes
+## 1. Think Before Coding
 
-### Plan Mode
-- Always use **Plan Mode** for complex tasks requiring changes across more than 2 files or architectural refactors.
-- Structure your response into:
-  1. **Architecture & Scope**: Identify components, stores, and backend dependencies.
-  2. **File Modification Breakdown**: Explicitly list files to create, edit, or delete with concrete target edits.
-  3. **Verification Steps**: Specify TypeScript checks, unit tests, and runtime validation.
+**Don't assume. Don't hide confusion. Surface tradeoffs.**
 
-### Multi-File Editing
-- Modify files comprehensively without leaving placeholders (no `// TODO: add rest here` or incomplete blocks).
-- Ensure import paths are strictly typed and match existing TypeScript aliases (`@/*` or relative paths).
+Before implementing:
+- State your assumptions explicitly. If uncertain, ask.
+- If multiple interpretations exist, present them - don't pick silently.
+- If a simpler approach exists, say so. Push back when warranted.
+- If something is unclear, stop. Name what's confusing. Ask.
 
-### Context & Mentions
-- `@web`: Trigger web search for real-time documentation, API changes, and latest package releases.
-- `@browser`: Trigger Computer Use / browser subagents to test running web applications on `http://localhost:PORT`, inspect visual UI state, and verify interactions.
-- `@codebase`: Semantic search across all indexed files.
-- `@git`: Inspect active git status, diffs, and branch context.
+## 2. Simplicity First
 
----
+**Minimum code that solves the problem. Nothing speculative.**
 
-## 3. Extension & Tooling Standards
-Float Studio supports 11 core extensions modeled after the Open VSX and Cursor ecosystem:
-- **GitLens**: Inline blame annotations and commit history tracking.
-- **GitHub Pull Requests**: Review, comment, and merge PRs directly inside the IDE.
-- **Tailwind CSS IntelliSense**: Real-time CSS utility preview and class validation.
-- **Path IntelliSense & npm IntelliSense**: Path and node module autocompletion.
-- **Color Highlight**: Visual inline swatches for HEX/RGB/HSL.
-- **Better Comments**: Standardized comment tags (`TODO:`, `!`, `?`, `*`).
-- **Bookmarks**: Bookmark lines across files for rapid navigation.
-- **Markdown All in One**: Live preview and TOC generation.
-- **Rainbow CSV**: Tabular column colorization and inspection.
-- **tldraw Diagramming**: Interactive infinite canvas for architecture designs.
-- **Model Context Protocol (MCP)**: Tool integration for Notion, Slack, Google Workspace, GitHub.
-- **BugBot**: Automated PR reviews with 1-click Composer fix recommendations.
+- No features beyond what was asked.
+- No abstractions for single-use code.
+- No "flexibility" or "configurability" that wasn't requested.
+- No error handling for impossible scenarios.
+- If you write 200 lines and it could be 50, rewrite it.
 
----
+Ask yourself: "Would a senior engineer say this is overcomplicated?" If yes, simplify.
 
-## 4. Verification Commands
-When working on Float Studio on Windows:
-```bash
-cmd.exe /c npx tsc --noEmit
-cmd.exe /c npm run build
+## 3. Surgical Changes
+
+**Touch only what you must. Clean up only your own mess.**
+
+When editing existing code:
+- Don't "improve" adjacent code, comments, or formatting.
+- Don't refactor things that aren't broken.
+- Match existing style, even if you'd do it differently.
+- If you notice unrelated dead code, mention it - don't delete it.
+
+When your changes create orphans:
+- Remove imports/variables/functions that YOUR changes made unused.
+- Don't remove pre-existing dead code unless asked.
+
+The test: Every changed line should trace directly to the user's request.
+
+## 4. Goal-Driven Execution
+
+**Define success criteria. Loop until verified.**
+
+Transform tasks into verifiable goals:
+- "Add validation" → "Write tests for invalid inputs, then make them pass"
+- "Fix the bug" → "Write a test that reproduces it, then make it pass"
+- "Refactor X" → "Ensure tests pass before and after"
+
+For multi-step tasks, state a brief plan:
 ```
-Ensure dev server runs cleanly on `http://localhost:3000`.
+1. [Step] → verify: [check]
+2. [Step] → verify: [check]
+3. [Step] → verify: [check]
+```
+
+Strong success criteria let you loop independently. Weak criteria ("make it work") require constant clarification.
+
+---
+
+**These guidelines are working if:** fewer unnecessary changes in diffs, fewer rewrites due to overcomplication, and clarifying questions come before implementation rather than after mistakes.

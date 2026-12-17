@@ -1,799 +1,1141 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import { useIDEStore } from '../../store';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   GitBranch,
-  Check,
-  Minus,
-  Sparkles,
-  FileCode,
-  Plus,
-  RefreshCw,
-  Loader2,
-  CheckCheck,
-  Bug,
-  History,
+  GitCommitHorizontal,
   GitPullRequest,
+  RefreshCw,
+  Upload,
+  Download,
+  Link2,
+  Unlink2,
+  Plus,
+  Trash2,
   ExternalLink,
-  MessageSquarePlus,
-  GitMerge,
+  LoaderCircle,
+  Eye,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  FileCode,
+  Undo2,
+  AlertCircle,
+  GitCommit,
+  Sparkles,
+  MessageSquare
 } from 'lucide-react';
+import { apiFetch } from '../../services/api';
+import { useIDEStore } from '../../store';
+import { useIntegrationStore, type RepositoryItem, type GitCommitItem } from '../../store/integrationStore';
 import { flattenFileTree, cn } from '../../lib/utils';
-import { getByokHeaders } from '../../lib/floatBrain';
+import { GitDiffModal, type GitDiffItem } from './GitDiffModal';
+import { CreatePullRequestModal } from './CreatePullRequestModal';
 
-interface GitFileStatus {
-  path: string;
-  indexStatus: string;
-  worktreeStatus: string;
-  staged: boolean;
-  unstaged: boolean;
-}
-
-interface GitCommitLog {
-  hash: string;
-  author: string;
-  relativeTime: string;
-  message: string;
-}
-
-interface GitHubPullSummary {
-  number: number;
-  title: string;
-  state: string;
-  author: string;
-  headRef: string;
-  baseRef: string;
-  htmlUrl: string;
-  updatedAt: string;
-}
-
-interface GitHubPullFile {
-  filename: string;
-  status: string;
-  additions: number;
-  deletions: number;
-  patch?: string;
-}
+type Change = { path: string; status: 'added' | 'modified' | 'deleted' };
+type GitStatus = {
+  connected: boolean;
+  linked: boolean;
+  provider?: 'github' | 'gitlab';
+  repository?: { fullName: string; htmlUrl: string; private: boolean };
+  branch?: string;
+  defaultBranch?: string;
+  branches?: Array<{ name: string; sha: string; protected: boolean }>;
+  changes?: Change[];
+  remoteChanges?: Change[];
+  pendingCommit?: { sha: string; message: string } | null;
+  pullRequests?: Array<{
+    number: number;
+    title: string;
+    state: string;
+    url: string;
+    head: string;
+    base: string;
+    merged: boolean;
+  }>;
+};
+type GitEvent = {
+  type: 'progress' | 'completed' | 'error';
+  stage?: string;
+  message?: string;
+  status?: number;
+  conflicts?: string[];
+  changes?: Change[];
+  files?: Record<string, string>;
+  pullRequest?: { url: string };
+  [key: string]: any;
+};
 
 export function GitPanel() {
-  const { files, openTabs, openFile, markTabModified, aiModel, workspaceMode } = useIDEStore();
-  const [activeSubTab, setActiveSubTab] = useState<'changes' | 'pulls'>('changes');
-  const [commitMessage, setCommitMessage] = useState('');
-  const [isGenerating, setIsGenerating] = useState(false);
-  const [isCommitted, setIsCommitted] = useState(false);
-  const [commitError, setCommitError] = useState<string | null>(null);
-  const [isLoadingGit, setIsLoadingGit] = useState(false);
+  const { projectId, applyExecutionChanges, saveProject } = useIDEStore();
+  const { 
+    configuredProviders, 
+    connections, 
+    fetchIntegrations, 
+    getRepositories,
+    getCommits,
+    getCommitDiff
+  } = useIntegrationStore();
+  const [status, setStatus] = useState<GitStatus | null>(null);
+  const [linkProvider, setLinkProvider] = useState<'github' | 'gitlab'>('github');
+  const [repositories, setRepositories] = useState<RepositoryItem[]>([]);
+  const [selectedRepo, setSelectedRepo] = useState('');
+  const [stagedPaths, setStagedPaths] = useState<Set<string>>(new Set());
+  const [message, setMessage] = useState('');
+  const [branchName, setBranchName] = useState('');
+  const [isCreatingBranch, setIsCreatingBranch] = useState(false);
+  const [showPRModal, setShowPRModal] = useState(false);
+  const [diffPatches, setDiffPatches] = useState<GitDiffItem[] | null>(null);
+  const [diffInitialPath, setDiffInitialPath] = useState<string | undefined>(undefined);
+  const [diffTitle, setDiffTitle] = useState<string | undefined>(undefined);
+  const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState<string[]>([]);
+  const [error, setError] = useState('');
 
-  const [isRepo, setIsRepo] = useState(false);
-  const [branch, setBranch] = useState('main');
-  const [gitFiles, setGitFiles] = useState<GitFileStatus[]>([]);
-  const [recentCommits, setRecentCommits] = useState<GitCommitLog[]>([]);
+  // Commit history in IDE panel
+  const [recentCommits, setRecentCommits] = useState<GitCommitItem[]>([]);
+  const [loadingCommits, setLoadingCommits] = useState(false);
 
-  // GitHub Pull Requests state
-  const [prRepoLabel, setPrRepoLabel] = useState<string>('');
-  const [pulls, setPulls] = useState<GitHubPullSummary[]>([]);
-  const [isLoadingPulls, setIsLoadingPulls] = useState(false);
-  const [prError, setPrError] = useState<string | null>(null);
-  const [selectedPr, setSelectedPr] = useState<GitHubPullSummary | null>(null);
-  const [prFiles, setPrFiles] = useState<GitHubPullFile[]>([]);
-  const [isLoadingPrFiles, setIsLoadingPrFiles] = useState(false);
-  const [reviewComment, setReviewComment] = useState('');
-  const [prActionMessage, setPrActionMessage] = useState<string | null>(null);
-  const [isSubmittingPrAction, setIsSubmittingPrAction] = useState(false);
+  // Discard changes confirmation state
+  const [discardingPath, setDiscardingPath] = useState<string | null>(null);
+  const [generatingCommitMsg, setGeneratingCommitMsg] = useState(false);
+  const [reviewingPrNumber, setReviewingPrNumber] = useState<number | null>(null);
+  const [prReviewSummary, setPrReviewSummary] = useState<{ prNumber: number; findingsCount: number; summary: string } | null>(null);
 
-  const flat = flattenFileTree(files);
-
-  const fetchGitState = useCallback(async () => {
-    if (workspaceMode !== 'local') {
-      setIsRepo(false);
-      return;
-    }
-    setIsLoadingGit(true);
+  const refresh = useCallback(async () => {
+    if (!projectId) return;
     try {
-      const [statusRes, logRes] = await Promise.all([
-        fetch('/api/git/status'),
-        fetch('/api/git/log?limit=5'),
-      ]);
-      if (statusRes.ok) {
-        const data = await statusRes.json();
-        setIsRepo(Boolean(data.isRepo));
-        setBranch(data.branch || 'main');
-        setGitFiles(Array.isArray(data.files) ? data.files : []);
-      }
-      if (logRes.ok) {
-        const logData = await logRes.json();
-        setRecentCommits(Array.isArray(logData.commits) ? logData.commits : []);
-      }
-    } catch {
-      // Keep previous state
-    } finally {
-      setIsLoadingGit(false);
+      const response = await apiFetch(`/api/projects/${encodeURIComponent(projectId)}/git`);
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || `Git status failed (HTTP ${response.status}).`);
+      setStatus(data);
+    } catch (err: any) {
+      setError(err.message || 'Could not load Git status.');
     }
-  }, [workspaceMode]);
+  }, [projectId]);
 
   useEffect(() => {
-    fetchGitState();
-  }, [fetchGitState, files]);
+    void fetchIntegrations();
+    void refresh();
+  }, [fetchIntegrations, refresh]);
 
-  // Fallback for virtual mode
-  const modifiedTabs = openTabs.filter((t) => t.isModified);
-  const virtualChanged = modifiedTabs.map((t) => {
-    const file = flat.find((f) => f.id === t.fileId);
-    return {
-      id: t.fileId,
-      path: file?.path || 'unknown',
-      status: 'M' as const,
-    };
-  });
-
-  const stagedFiles = gitFiles.filter((f) => f.staged);
-  const unstagedFiles = gitFiles.filter((f) => f.unstaged || (!f.staged && f.indexStatus === '?'));
-
-  const handleStage = async (paths: string[]) => {
-    await fetch('/api/git/stage', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ paths }),
-    });
-    fetchGitState();
-  };
-
-  const handleUnstage = async (paths: string[]) => {
-    await fetch('/api/git/unstage', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ paths }),
-    });
-    fetchGitState();
-  };
-
-  const handleGenerateCommitMessage = async () => {
-    if (isGenerating) return;
-    setIsGenerating(true);
-    setCommitError(null);
-
-    let diffSnippet = '';
-    if (workspaceMode === 'local' && isRepo) {
-      try {
-        const diffRes = await fetch('/api/git/diff');
-        if (diffRes.ok) {
-          const d = await diffRes.json();
-          diffSnippet = (d.diff || '').slice(0, 4000);
-        }
-      } catch {
-        // Ignore diff fetch error
-      }
-    }
-
-    const changedPaths =
-      isRepo && gitFiles.length > 0
-        ? gitFiles.map((c) => c.path).join(', ')
-        : virtualChanged.map((c) => c.path).join(', ');
-
+  const run = async (action: string, body: Record<string, unknown> = {}) => {
+    if (!projectId || busy) return;
+    setBusy(true);
+    setError('');
+    setProgress([]);
     try {
-      const response = await fetch('/api/ai/chat', {
+      const response = await apiFetch(`/api/projects/${encodeURIComponent(projectId)}/git/operations`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...getByokHeaders(),
-        },
-        body: JSON.stringify({
-          model: 'gemini-4-hydrogen',
-          messages: [
-            {
-              role: 'user',
-              parts: [
-                {
-                  text: `You are an expert Git commit assistant. Write a concise, professional Conventional Commit message (e.g. "feat(editor): add live diagnostics"). Output ONLY the single commit message line, no quotes, no markdown fences.\nModified files: ${changedPaths || 'workspace updates'}\n${diffSnippet ? `\nGit Diff:\n${diffSnippet}` : ''}`,
-                },
-              ],
-            },
-          ],
-        }),
+        headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+        body: JSON.stringify({ action, ...body }),
       });
-
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok || !data.text) {
-        throw new Error(data.error || `AI commit generation failed (HTTP ${response.status})`);
+      if (!response.ok || !response.body) {
+        const data = await response.json().catch(() => ({}));
+        throw new Error(data.error || `Git operation could not start (HTTP ${response.status}).`);
       }
-      const message = data.text.trim().replace(/^`+|`+$/g, '');
-      setCommitMessage(message);
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let completed: GitEvent | null = null;
+      while (true) {
+        const { value, done } = await reader.read();
+        buffer += decoder.decode(value || new Uint8Array(), { stream: !done });
+        const chunks = buffer.split('\n\n');
+        buffer = chunks.pop() || '';
+        for (const chunk of chunks) {
+          const line = chunk.split('\n').find(row => row.startsWith('data: '));
+          if (!line) continue;
+          const event = JSON.parse(line.slice(6)) as GitEvent;
+          if (event.type === 'progress') setProgress(previous => [...previous, `${event.stage}: ${event.message}`]);
+          else if (event.type === 'error') {
+            const conflictText = event.conflicts?.length ? ` Conflicting files: ${event.conflicts.join(', ')}` : '';
+            throw new Error((event.message || 'Git operation failed.') + conflictText);
+          } else if (event.type === 'completed') completed = event;
+        }
+        if (done) break;
+      }
+      if (!completed) throw new Error('Git operation ended without a completion result.');
+      setProgress(previous => [...previous, completed!.message || 'GitHub operation completed.']);
+      if (completed.files) {
+        const current = new Map(
+          flattenFileTree(useIDEStore.getState().files)
+            .filter(file => file.type === 'file')
+            .map(file => [file.path, file.content || ''])
+        );
+        const incoming = new Map(Object.entries(completed.files));
+        const changedFiles = [...incoming]
+          .filter(([path, content]) => current.get(path) !== content)
+          .map(([path, content]) => ({ path, content }));
+        const deletedFiles = [...current.keys()].filter(path => !incoming.has(path));
+        applyExecutionChanges(changedFiles, deletedFiles);
+        const saveResult = await saveProject();
+        if (saveResult.status !== 'synced') throw new Error(saveResult.message);
+      }
+      await refresh();
     } catch (err: any) {
-      setCommitError(err?.message || 'Could not generate commit message.');
+      setError(err.message || 'Git operation failed.');
     } finally {
-      setIsGenerating(false);
+      setBusy(false);
     }
+  };
+
+  const loadRepositories = async (targetProvider: 'github' | 'gitlab' = linkProvider) => {
+    setError('');
+    const result = await getRepositories(targetProvider);
+    if (!result.success) {
+      setError(result.error || `Could not load authorized ${targetProvider === 'gitlab' ? 'GitLab' : 'GitHub'} repositories.`);
+      return;
+    }
+    setRepositories(result.repositories);
+    if (result.repositories.length) setSelectedRepo(result.repositories[0].fullName);
+  };
+
+  const loadRecentCommits = useCallback(async () => {
+    if (!projectId || !status?.repository || !status?.linked) return;
+    setLoadingCommits(true);
+    try {
+      const parts = status.repository.fullName.split('/');
+      if (parts.length !== 2) return;
+      const [owner, repo] = parts;
+      const prov = status.provider || 'github';
+      const result = await getCommits(prov, owner, repo, status.branch);
+      if (result.success && result.commits) {
+        setRecentCommits(result.commits);
+      }
+    } catch (err: any) {
+      console.warn('Failed to load recent commits in GitPanel:', err);
+    } finally {
+      setLoadingCommits(false);
+    }
+  }, [projectId, status?.repository, status?.linked, status?.provider, status?.branch, getCommits]);
+
+  useEffect(() => {
+    if (status?.linked && status?.repository) {
+      void loadRecentCommits();
+    }
+  }, [status?.linked, status?.repository?.fullName, status?.branch, loadRecentCommits]);
+
+  const openDiffForCommit = async (commit: GitCommitItem) => {
+    if (!projectId || !status?.repository) return;
+    setBusy(true);
+    setError('');
+    try {
+      const parts = status.repository.fullName.split('/');
+      if (parts.length !== 2) throw new Error('Invalid repository identifier');
+      const [owner, repo] = parts;
+      const prov = status.provider || 'github';
+      const result = await getCommitDiff(prov, owner, repo, commit.sha);
+      if (!result.success || !result.files) {
+        throw new Error(result.error || 'Failed to load commit diff');
+      }
+      const patches: GitDiffItem[] = result.files.map(f => ({
+        path: f.filename,
+        status: f.status === 'added' ? 'added' : f.status === 'deleted' ? 'deleted' : 'modified',
+        patch: f.patch,
+        before: '',
+        after: f.patch || ''
+      }));
+      if (patches.length === 0) {
+        throw new Error(`No changed files in commit ${commit.sha.slice(0, 7)}.`);
+      }
+      setDiffPatches(patches);
+      setDiffInitialPath(patches[0].path);
+      setDiffTitle(`Commit ${commit.sha.slice(0, 7)}: ${commit.message}`);
+    } catch (err: any) {
+      setError(err.message || 'Could not inspect commit diff.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const openDiffForFile = async (filePath?: string) => {
+    if (!projectId) return;
+    setBusy(true);
+    setError('');
+    try {
+      const url = filePath
+        ? `/api/projects/${encodeURIComponent(projectId)}/git/diff?path=${encodeURIComponent(filePath)}`
+        : `/api/projects/${encodeURIComponent(projectId)}/git/diff`;
+      const response = await apiFetch(url);
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || `Diff failed (HTTP ${response.status}).`);
+      setDiffPatches(data.patches || []);
+      setDiffInitialPath(filePath);
+      setDiffTitle(undefined);
+    } catch (err: any) {
+      setError(err.message || 'Could not load diff.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const openDiffForPR = async (prNumber: number, prTitle: string) => {
+    if (!projectId) return;
+    setBusy(true);
+    setError('');
+    try {
+      const response = await apiFetch(`/api/projects/${encodeURIComponent(projectId)}/git/pull-requests/${prNumber}/files`);
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || `Could not load PR files (HTTP ${response.status}).`);
+      const files: any[] = data.files || [];
+      const patches: GitDiffItem[] = files.map(f => ({
+        path: f.filename,
+        status: f.status === 'added' ? 'added' : f.status === 'removed' ? 'deleted' : 'modified',
+        patch: f.patch,
+        before: '',
+        after: f.patch || ''
+      }));
+      if (patches.length === 0) {
+        throw new Error(`No changed files reported for PR #${prNumber}.`);
+      }
+      setDiffPatches(patches);
+      setDiffInitialPath(patches[0].path);
+      setDiffTitle(`PR #${prNumber}: ${prTitle}`);
+    } catch (err: any) {
+      setError(err.message || 'Could not inspect pull request files.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const toggleStage = (path: string) => {
+    setStagedPaths(prev => {
+      const next = new Set(prev);
+      if (next.has(path)) next.delete(path);
+      else next.add(path);
+      return next;
+    });
+  };
+
+  const stageAll = () => {
+    if (!status?.changes) return;
+    setStagedPaths(new Set(status.changes.map(c => c.path)));
+  };
+
+  const unstageAll = () => {
+    setStagedPaths(new Set());
+  };
+
+  const handleDiscard = async (path: string) => {
+    setDiscardingPath(null);
+    await run('discard-changes', { path });
+    setStagedPaths(prev => {
+      const next = new Set(prev);
+      next.delete(path);
+      return next;
+    });
   };
 
   const handleCommit = async () => {
-    if (!commitMessage.trim()) return;
-    setCommitError(null);
-
-    if (workspaceMode === 'local' && isRepo) {
-      try {
-        // Auto-stage all if nothing is staged explicitly (matching Cursor/VS Code convenience)
-        if (stagedFiles.length === 0 && unstagedFiles.length > 0) {
-          await handleStage([]);
-        }
-        const res = await fetch('/api/git/commit', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ message: commitMessage.trim() }),
-        });
-        const data = await res.json();
-        if (!res.ok) {
-          setCommitError(data.error || 'Git commit failed');
-          return;
-        }
-        useIDEStore.getState().addTerminalEntry({
-          type: 'output',
-          content: data.output || `Committed: ${commitMessage.trim()}`,
-        });
-        await fetchGitState();
-      } catch (err: any) {
-        setCommitError(err.message || 'Git commit error');
-        return;
-      }
-    } else {
-      for (const t of openTabs) {
-        markTabModified(t.fileId, false);
-      }
-      useIDEStore.getState().addTerminalEntry({
-        type: 'command',
-        content: `git commit -m "${commitMessage.trim()}"`,
-      });
-    }
-
-    setCommitMessage('');
-    setIsCommitted(true);
-    setTimeout(() => setIsCommitted(false), 2500);
+    if (!message.trim() || !status?.changes?.length) return;
+    const toCommit = stagedPaths.size > 0 ? Array.from(stagedPaths) : undefined;
+    await run('commit', {
+      message: message.trim(),
+      confirmed: true,
+      ...(toCommit ? { stagedPaths: toCommit } : {})
+    });
+    setMessage('');
+    setStagedPaths(new Set());
   };
 
-  const getGitHubHeaders = (): Record<string, string> => {
-    const token = localStorage.getItem('float_byok_github') || '';
-    return token ? { 'x-github-token': token } : {};
-  };
-
-  const fetchPullRequests = useCallback(async () => {
-    if (workspaceMode !== 'local') {
-      setPulls([]);
-      setPrError('Switch to a local Git workspace to inspect GitHub Pull Requests.');
-      return;
-    }
-    setIsLoadingPulls(true);
-    setPrError(null);
-    setPrActionMessage(null);
+  const handleGenerateCommitMessage = async () => {
+    if (!projectId || generatingCommitMsg || busy || !status?.changes?.length) return;
+    setGeneratingCommitMsg(true);
+    setError('');
     try {
-      const res = await fetch('/api/github/pulls', { headers: getGitHubHeaders() });
-      const data = await res.json();
-      if (!res.ok) {
-        setPrError(data.error || 'Failed to load GitHub pull requests');
-        setPulls([]);
-      } else {
-        setPrRepoLabel(data.owner && data.repo ? `${data.owner}/${data.repo}` : '');
-        setPulls(Array.isArray(data.pulls) ? data.pulls : []);
-      }
-    } catch (err: any) {
-      setPrError(err.message || 'Network error fetching GitHub PRs');
-    } finally {
-      setIsLoadingPulls(false);
-    }
-  }, [workspaceMode]);
-
-  useEffect(() => {
-    if (activeSubTab === 'pulls') {
-      fetchPullRequests();
-    }
-  }, [activeSubTab, fetchPullRequests]);
-
-  const handleSelectPr = async (pr: GitHubPullSummary) => {
-    setSelectedPr(pr);
-    setPrFiles([]);
-    setPrActionMessage(null);
-    setIsLoadingPrFiles(true);
-    try {
-      const res = await fetch(`/api/github/pulls/${pr.number}/files`, { headers: getGitHubHeaders() });
-      const data = await res.json();
-      if (res.ok) {
-        setPrFiles(Array.isArray(data.files) ? data.files : []);
-      } else {
-        setPrError(data.error || 'Failed to load PR files');
-      }
-    } catch (err: any) {
-      setPrError(err.message || 'Failed to load PR files');
-    } finally {
-      setIsLoadingPrFiles(false);
-    }
-  };
-
-  const handleRunBugBotOnPr = async () => {
-    if (!selectedPr) return;
-    setIsSubmittingPrAction(true);
-    setPrActionMessage(null);
-    setPrError(null);
-    try {
-      const patches = prFiles
-        .slice(0, 6)
-        .map((f) => `File: ${f.filename} (+${f.additions}/-${f.deletions})\n${(f.patch || '').slice(0, 1200)}`)
-        .join('\n\n');
-      const res = await fetch('/api/ai/chat', {
+      const toCommit = stagedPaths.size > 0 ? Array.from(stagedPaths) : undefined;
+      const response = await apiFetch(`/api/projects/${encodeURIComponent(projectId)}/git/generate-commit-message`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...getByokHeaders(),
-        },
-        body: JSON.stringify({
-          model: 'gemini-4-hydrogen',
-          messages: [
-            {
-              role: 'user',
-              parts: [
-                {
-                  text: `Review GitHub PR #${selectedPr.number} "${selectedPr.title}" (${selectedPr.headRef} -> ${selectedPr.baseRef}) as Float BugBot. Summarize potential bugs, security risks, or regressions concisely in Markdown bullets.\n\n${patches || 'No patch diff provided.'}`,
-                },
-              ],
-            },
-          ],
-        }),
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ stagedPaths: toCommit }),
       });
-      const data = await res.json();
-      if (res.ok && data.text) {
-        setReviewComment(data.text.trim());
-        setPrActionMessage('Drafted BugBot AI review below. Click "Submit Review" to post on GitHub.');
-      } else {
-        setPrError(data.error || 'BugBot review generation failed');
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(data.error || `Failed to generate commit message (HTTP ${response.status}).`);
+      }
+      if (data.message) {
+        setMessage(data.message);
       }
     } catch (err: any) {
-      setPrError(err.message || 'BugBot review failed');
+      setError(err.message || 'Could not generate commit message from diff.');
     } finally {
-      setIsSubmittingPrAction(false);
+      setGeneratingCommitMsg(false);
     }
   };
 
-  const handleSubmitPrReview = async () => {
-    if (!selectedPr || !reviewComment.trim()) return;
-    setIsSubmittingPrAction(true);
-    setPrError(null);
-    setPrActionMessage(null);
+  const handleAiReviewPR = async (prNumber: number) => {
+    if (!projectId || reviewingPrNumber !== null || busy) return;
+    setReviewingPrNumber(prNumber);
+    setError('');
     try {
-      const res = await fetch(`/api/github/pulls/${selectedPr.number}/review`, {
+      const response = await apiFetch(`/api/projects/${encodeURIComponent(projectId)}/git/pull-requests/${prNumber}/ai-review`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...getGitHubHeaders() },
-        body: JSON.stringify({ body: reviewComment.trim() }),
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ postComment: true }),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setPrError(data.error || 'Failed to post PR review (configure GitHub PAT in Settings > BYOK Keys)');
-      } else {
-        setReviewComment('');
-        setPrActionMessage(`Posted review comment to PR #${selectedPr.number}.`);
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(data.error || `AI PR review failed (HTTP ${response.status}).`);
       }
+      setPrReviewSummary({
+        prNumber,
+        findingsCount: Array.isArray(data.findings) ? data.findings.length : 0,
+        summary: data.body || 'Review comment posted.',
+      });
     } catch (err: any) {
-      setPrError(err.message || 'Failed to post review');
+      setError(err.message || 'Could not complete AI PR review.');
     } finally {
-      setIsSubmittingPrAction(false);
+      setReviewingPrNumber(null);
     }
   };
 
-  const handleMergePr = async () => {
-    if (!selectedPr) return;
-    setIsSubmittingPrAction(true);
-    setPrError(null);
-    setPrActionMessage(null);
-    try {
-      const res = await fetch(`/api/github/pulls/${selectedPr.number}/merge`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...getGitHubHeaders() },
-        body: JSON.stringify({}),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setPrError(data.error || 'Failed to merge PR (check GitHub PAT write scope)');
-      } else {
-        setPrActionMessage(`Merged PR #${selectedPr.number} via squash merge.`);
-        setSelectedPr(null);
-        fetchPullRequests();
-      }
-    } catch (err: any) {
-      setPrError(err.message || 'Merge failed');
-    } finally {
-      setIsSubmittingPrAction(false);
-    }
+  const switchBranch = (name: string) => {
+    const dirty = (status?.changes?.length || 0) > 0;
+    const hasPending = Boolean(status?.pendingCommit);
+    const confirmed =
+      (!dirty && !hasPending) ||
+      window.confirm(
+        `Switch to ${name} and replace this project workspace with that branch snapshot?${
+          dirty ? ' Local changes will be discarded.' : ''
+        }${hasPending ? ' The pending commit will be discarded.' : ''}`
+      );
+    if (confirmed) void run('switch-branch', { name, confirmDiscard: dirty, confirmDiscardPending: hasPending });
   };
+
+  if (!projectId) {
+    return (
+      <div className="p-4 text-xs text-slate-500">
+        Save this workspace to your account before using GitHub.
+      </div>
+    );
+  }
+
+  const githubConfigured = configuredProviders.includes('github');
+  const gitlabConfigured = configuredProviders.includes('gitlab');
+  const gitConfigured = githubConfigured || gitlabConfigured;
+
+  const githubConnection = connections.find(c => c.provider === 'github');
+  const gitlabConnection = connections.find(c => c.provider === 'gitlab');
+  const connected = (githubConnection?.status === 'connected') || (gitlabConnection?.status === 'connected');
+  const expiredConnection = (githubConnection?.status === 'expired') || (gitlabConnection?.status === 'expired');
+  const isDetachedHead = Boolean(
+    status?.linked && (
+      !status.branch ||
+      status.branch === 'HEAD' ||
+      /^[0-9a-f]{40}$/i.test(status.branch.trim())
+    )
+  );
+
+  const allChanges = status?.changes || [];
+  const stagedChanges = allChanges.filter(c => stagedPaths.has(c.path));
+  const unstagedChanges = allChanges.filter(c => !stagedPaths.has(c.path));
 
   return (
-    <div className="flex flex-col h-full bg-[#010409] text-[#C9D1D9] font-sans select-none">
-      {/* Header */}
-      <div className="flex items-center justify-between px-4 py-2.5 border-b border-[#30363D] text-xs font-semibold text-[#8B949E] uppercase tracking-wider">
-        <div className="flex items-center gap-1.5 text-white">
-          <GitBranch size={14} className="text-purple-400" />
+    <div className="h-full flex flex-col bg-white dark:bg-[#0A0A0A] text-slate-800 dark:text-[#C9D1D9] text-xs select-none">
+      {/* Top Header */}
+      <div className="px-4 py-2.5 border-b border-slate-200 dark:border-[#2A2A2A] flex items-center justify-between shrink-0">
+        <div className="flex items-center gap-1.5 font-semibold uppercase tracking-wider text-[11px] text-slate-500 dark:text-slate-400">
+          <GitBranch size={13} className="text-blue-500" />
           <span>Source Control</span>
         </div>
-        <div className="flex items-center gap-1.5">
-          <span className="text-[10px] bg-white/5 px-2 py-0.5 rounded font-mono text-[#8B949E] max-w-[90px] truncate">
-            {branch}
-          </span>
-          <button
-            onClick={() => (activeSubTab === 'pulls' ? fetchPullRequests() : fetchGitState())}
-            className="p-1 text-[#8B949E] hover:text-white rounded hover:bg-white/5 transition-colors"
-            title="Refresh"
-          >
-            <RefreshCw size={12} className={(isLoadingGit || isLoadingPulls) ? 'animate-spin' : ''} />
-          </button>
-        </div>
-      </div>
-
-      {/* Changes | Pull Requests Sub-Tab Bar */}
-      <div className="grid grid-cols-2 border-b border-[#30363D] bg-[#0D1117] text-[11px] font-medium">
         <button
-          onClick={() => setActiveSubTab('changes')}
-          className={cn(
-            'py-1.5 flex items-center justify-center gap-1.5 transition-colors border-b-2',
-            activeSubTab === 'changes'
-              ? 'border-purple-500 text-white bg-purple-500/5'
-              : 'border-transparent text-[#8B949E] hover:text-white'
-          )}
+          title="Refresh Git status"
+          disabled={busy}
+          onClick={() => void refresh()}
+          className="p-1 rounded-md hover:bg-slate-100 dark:hover:bg-[#1c1c1c] text-slate-500 hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer disabled:opacity-50"
         >
-          <GitBranch size={12} /> Changes
-        </button>
-        <button
-          onClick={() => setActiveSubTab('pulls')}
-          className={cn(
-            'py-1.5 flex items-center justify-center gap-1.5 transition-colors border-b-2',
-            activeSubTab === 'pulls'
-              ? 'border-purple-500 text-white bg-purple-500/5'
-              : 'border-transparent text-[#8B949E] hover:text-white'
-          )}
-        >
-          <GitPullRequest size={12} /> Pull Requests
+          <RefreshCw size={13} className={busy ? "animate-spin" : ""} />
         </button>
       </div>
 
-      {activeSubTab === 'pulls' ? (
-        <div className="p-3 flex flex-col gap-2.5 flex-1 overflow-y-auto">
-          {prRepoLabel && (
-            <div className="text-[10px] font-mono text-[#8B949E] flex items-center justify-between px-1">
-              <span>Origin: {prRepoLabel}</span>
-              <span>{pulls.length} open</span>
-            </div>
-          )}
+      <div className="flex-1 overflow-y-auto min-h-0">
+        {error && (
+          <div role="alert" className="mx-3 mt-3 p-2.5 rounded-lg bg-red-500/10 border border-red-500/20 text-red-600 dark:text-red-400 text-xs flex items-start gap-2 break-words">
+            <AlertCircle size={14} className="shrink-0 mt-0.5" />
+            <div className="flex-1">{error}</div>
+          </div>
+        )}
 
-          {prError && (
-            <div className="text-[11px] text-red-400 bg-red-500/10 border border-red-500/20 rounded px-2.5 py-2 leading-relaxed">
-              {prError}
+        {expiredConnection && (
+          <div role="alert" className="mx-3 mt-3 p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/20 text-amber-700 dark:text-amber-400 text-xs space-y-1.5">
+            <div className="font-semibold flex items-center gap-1.5">
+              <AlertCircle size={14} className="shrink-0" />
+              <span>Git OAuth token expired</span>
             </div>
-          )}
+            <p className="text-[11px] leading-relaxed">
+              Your Git provider authorization has expired. Reconnect in Integrations to continue syncing branches and pull requests.
+            </p>
+          </div>
+        )}
 
-          {prActionMessage && (
-            <div className="text-[11px] text-emerald-300 bg-emerald-500/10 border border-emerald-500/20 rounded px-2.5 py-2 leading-relaxed">
-              {prActionMessage}
+        {isDetachedHead && (
+          <div role="alert" className="mx-3 mt-3 p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/20 text-amber-700 dark:text-amber-400 text-xs space-y-1">
+            <div className="font-semibold flex items-center gap-1.5">
+              <AlertCircle size={14} className="shrink-0" />
+              <span>Detached HEAD State</span>
             </div>
-          )}
+            <p className="text-[11px] leading-relaxed">
+              Commits and pushes are blocked while in detached HEAD. Create or switch to a named branch above before committing.
+            </p>
+          </div>
+        )}
 
-          {isLoadingPulls ? (
-            <div className="flex items-center justify-center gap-2 py-6 text-xs text-[#8B949E]">
-              <Loader2 size={14} className="animate-spin text-purple-400" /> Loading GitHub PRs...
+        {/* Not Configured State */}
+        {!gitConfigured && (
+          <div className="p-4 space-y-3">
+            <div className="p-3 rounded-xl bg-slate-50 dark:bg-white/[0.02] border border-slate-200 dark:border-white/10 space-y-2">
+              <p className="font-semibold text-slate-900 dark:text-white">Git isn&apos;t configured yet</p>
+              <p className="text-slate-500 dark:text-slate-400 text-[11px] leading-relaxed">
+                Configure GitHub or GitLab OAuth credentials in environment settings to enable synchronization, commit diffs, and pull requests.
+              </p>
             </div>
-          ) : selectedPr ? (
-            <div className="flex flex-col gap-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <button
-                  onClick={() => setSelectedPr(null)}
-                  className="text-[11px] text-purple-400 hover:text-purple-300 font-medium"
+            <button
+              onClick={() => document.dispatchEvent(new CustomEvent('open-settings'))}
+              className="w-full border border-slate-200 dark:border-white/10 rounded-lg px-3 py-2 text-center hover:bg-slate-50 dark:hover:bg-white/5 transition-colors cursor-pointer font-medium"
+            >
+              Open Settings → Integrations
+            </button>
+          </div>
+        )}
+
+        {/* Not Connected State */}
+        {gitConfigured && !connected && (
+          <div className="p-4 space-y-3">
+            <div className="p-3 rounded-xl bg-slate-50 dark:bg-white/[0.02] border border-slate-200 dark:border-white/10 space-y-2">
+              <p className="font-semibold text-slate-900 dark:text-white">Connect Git Provider</p>
+              <p className="text-slate-500 dark:text-slate-400 text-[11px] leading-relaxed">
+                Connect your GitHub or GitLab account in Integrations to import repositories, inspect commit diffs, and sync changes from FLOAT.
+              </p>
+            </div>
+            <button
+              onClick={() => document.dispatchEvent(new CustomEvent('open-settings'))}
+              className="w-full rounded-lg px-3 py-2 bg-slate-900 text-white dark:bg-white dark:text-black hover:opacity-90 font-medium transition-opacity cursor-pointer text-center"
+            >
+              Open Integrations
+            </button>
+          </div>
+        )}
+
+        {/* Connected but Not Linked State */}
+        {connected && !status?.linked && (
+          <div className="p-4 space-y-3">
+            <div className="p-3 rounded-xl bg-slate-50 dark:bg-white/[0.02] border border-slate-200 dark:border-white/10 space-y-1.5">
+              <p className="font-semibold text-slate-900 dark:text-white">Link a Repository</p>
+              <p className="text-slate-500 dark:text-slate-400 text-[11px]">
+                Link this workspace to an authorized GitHub or GitLab repository.
+              </p>
+            </div>
+
+            {/* Provider selection tabs */}
+            <div className="flex items-center gap-1 border border-slate-200 dark:border-white/10 rounded-lg p-0.5 bg-slate-100 dark:bg-white/5">
+              <button
+                type="button"
+                onClick={() => {
+                  setLinkProvider('github');
+                  void loadRepositories('github');
+                }}
+                className={cn(
+                  "flex-1 py-1 px-2 rounded-md text-[11px] font-medium transition-colors cursor-pointer",
+                  linkProvider === 'github' ? "bg-white dark:bg-[#1a1a1a] shadow-xs text-slate-900 dark:text-white" : "text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                )}
+              >
+                GitHub
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setLinkProvider('gitlab');
+                  void loadRepositories('gitlab');
+                }}
+                className={cn(
+                  "flex-1 py-1 px-2 rounded-md text-[11px] font-medium transition-colors cursor-pointer",
+                  linkProvider === 'gitlab' ? "bg-white dark:bg-[#1a1a1a] shadow-xs text-slate-900 dark:text-white" : "text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                )}
+              >
+                GitLab
+              </button>
+            </div>
+
+            <button
+              onClick={() => void loadRepositories(linkProvider)}
+              disabled={busy}
+              className="w-full border border-slate-200 dark:border-white/10 rounded-lg px-3 py-2 text-left hover:bg-slate-50 dark:hover:bg-white/5 transition-colors cursor-pointer flex items-center justify-between text-slate-700 dark:text-slate-300"
+            >
+              <span>Load {linkProvider === 'gitlab' ? 'GitLab' : 'GitHub'} repositories</span>
+              {busy && <LoaderCircle size={13} className="animate-spin" />}
+            </button>
+            {repositories.length > 0 && (
+              <div className="space-y-2 pt-1">
+                <select
+                  value={selectedRepo}
+                  onChange={e => setSelectedRepo(e.target.value)}
+                  className="w-full border border-slate-200 dark:border-white/10 rounded-lg p-2 bg-white dark:bg-[#141414] text-slate-900 dark:text-white text-xs"
                 >
-                  &larr; Back to PRs
+                  {repositories.map(repo => (
+                    <option key={repo.id} value={repo.fullName}>
+                      {repo.fullName} {repo.private ? '(private)' : ''}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  disabled={busy || !selectedRepo}
+                  onClick={() => void run('link', { fullName: selectedRepo, provider: linkProvider })}
+                  className="w-full rounded-lg px-3 py-2 bg-blue-600 hover:bg-blue-500 text-white font-medium transition-colors disabled:opacity-50 cursor-pointer flex items-center justify-center gap-1.5"
+                >
+                  <Link2 size={13} />
+                  <span>Link {linkProvider === 'gitlab' ? 'GitLab' : 'GitHub'} repository</span>
                 </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Connected & Linked State: Full Source Control IDE Experience */}
+        {status?.linked && (
+          <div>
+            {/* Repository & Branch Header */}
+            <div className="px-4 py-3 border-b border-slate-200 dark:border-[#2A2A2A] space-y-2.5 bg-slate-50/50 dark:bg-white/[0.01]">
+              <div className="flex items-center justify-between">
                 <a
-                  href={selectedPr.htmlUrl}
+                  href={status.repository?.htmlUrl}
                   target="_blank"
                   rel="noreferrer"
-                  className="text-[10px] text-[#8B949E] hover:text-white flex items-center gap-1"
+                  className="font-medium text-xs text-blue-600 dark:text-blue-400 hover:underline inline-flex items-center gap-1 truncate max-w-[200px]"
+                  title={status.repository?.fullName}
                 >
-                  GitHub <ExternalLink size={10} />
+                  <span className="truncate">{status.repository?.fullName}</span>
+                  <ExternalLink size={11} className="shrink-0" />
                 </a>
-              </div>
-
-              <div className="p-2.5 rounded-lg bg-[#0D1117] border border-[#30363D]">
-                <div className="text-xs font-semibold text-white">
-                  #{selectedPr.number} {selectedPr.title}
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <span className="text-[10px] uppercase font-mono px-1.5 py-0.5 rounded bg-slate-200 dark:bg-white/10 text-slate-600 dark:text-slate-300">
+                    {status.repository?.private ? 'Private' : 'Public'}
+                  </span>
+                  <button
+                    title="Unlink repository from this project"
+                    disabled={busy}
+                    onClick={() => {
+                      if (window.confirm(`Unlink ${status.repository?.fullName} from this project? The project files and GitHub repository will not be deleted.`)) {
+                        void run('unlink');
+                      }
+                    }}
+                    className="p-1 rounded hover:bg-slate-200 dark:hover:bg-white/10 text-slate-400 hover:text-slate-700 dark:hover:text-white transition-colors cursor-pointer"
+                  >
+                    <Unlink2 size={12} />
+                  </button>
                 </div>
-                <div className="text-[10px] text-[#8B949E] font-mono mt-1">
-                  {selectedPr.headRef} &rarr; {selectedPr.baseRef} · @{selectedPr.author}
+              </div>
+
+              {/* Branch Selector & Switcher */}
+              <div className="flex items-center gap-1.5">
+                <div className="flex-1 flex items-center gap-1 border border-slate-200 dark:border-white/10 rounded-lg px-2 py-1 bg-white dark:bg-[#141414]">
+                  <GitBranch size={13} className="text-slate-400 shrink-0" />
+                  <select
+                    aria-label="Current Git branch"
+                    value={status.branch}
+                    onChange={e => switchBranch(e.target.value)}
+                    disabled={busy}
+                    className="w-full bg-transparent text-xs text-slate-900 dark:text-white border-0 p-0 focus:outline-none cursor-pointer"
+                  >
+                    {(status.branches || []).map(b => (
+                      <option key={b.name} value={b.name} className="bg-white dark:bg-[#141414]">
+                        {b.name}{b.name === status.defaultBranch ? ' (default)' : ''}{b.protected ? ' [protected]' : ''}
+                      </option>
+                    ))}
+                  </select>
                 </div>
-              </div>
-
-              <div className="flex gap-1.5">
                 <button
-                  onClick={handleRunBugBotOnPr}
-                  disabled={isSubmittingPrAction || isLoadingPrFiles}
-                  className="flex-1 py-1.5 px-2 rounded bg-red-500/10 hover:bg-red-500/20 text-red-300 border border-red-500/30 text-[11px] font-medium flex items-center justify-center gap-1 disabled:opacity-50"
+                  title="New branch"
+                  disabled={busy}
+                  onClick={() => setIsCreatingBranch(!isCreatingBranch)}
+                  className="p-1.5 border border-slate-200 dark:border-white/10 rounded-lg hover:bg-slate-100 dark:hover:bg-white/5 transition-colors cursor-pointer"
                 >
-                  <Bug size={12} /> BugBot Review
-                </button>
-                <button
-                  onClick={handleMergePr}
-                  disabled={isSubmittingPrAction}
-                  className="py-1.5 px-2.5 rounded bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-[11px] font-medium flex items-center gap-1 disabled:opacity-50"
-                >
-                  <GitMerge size={12} /> Merge
+                  <Plus size={13} />
                 </button>
               </div>
 
-              <div className="flex flex-col gap-1.5">
-                <textarea
-                  value={reviewComment}
-                  onChange={(e) => setReviewComment(e.target.value)}
-                  rows={3}
-                  placeholder="Write PR review comment (or click BugBot Review)..."
-                  className="w-full bg-[#0D1117] border border-[#30363D] rounded-lg p-2 text-[11px] text-white placeholder:text-[#8B949E] outline-none focus:border-purple-500 resize-none"
-                />
-                <button
-                  onClick={handleSubmitPrReview}
-                  disabled={!reviewComment.trim() || isSubmittingPrAction}
-                  className="w-full py-1.5 rounded bg-purple-600 hover:bg-purple-500 disabled:bg-white/5 disabled:text-[#8B949E] text-white text-[11px] font-medium flex items-center justify-center gap-1.5"
-                >
-                  <MessageSquarePlus size={12} /> Submit Review Comment
-                </button>
-              </div>
-
-              <div className="text-[10px] font-semibold uppercase tracking-wider text-[#8B949E] mt-1">
-                Changed Files ({prFiles.length})
-              </div>
-              {isLoadingPrFiles ? (
-                <div className="text-[11px] text-[#8B949E] py-2">Loading diffs...</div>
-              ) : (
-                <div className="flex flex-col gap-1.5">
-                  {prFiles.map((f) => (
-                    <div key={f.filename} className="p-2 rounded bg-[#0D1117] border border-[#30363D]/70 text-[11px]">
-                      <div className="flex items-center justify-between gap-2 font-mono">
-                        <span className="truncate text-[#C9D1D9]">{f.filename}</span>
-                        <span className="shrink-0 text-[10px]">
-                          <span className="text-emerald-400">+{f.additions}</span>{' '}
-                          <span className="text-red-400">-{f.deletions}</span>
-                        </span>
-                      </div>
-                      {f.patch && (
-                        <pre className="mt-1.5 text-[10px] font-mono text-[#8B949E] overflow-x-auto max-h-28 whitespace-pre-wrap">
-                          {f.patch.slice(0, 600)}
-                        </pre>
-                      )}
-                    </div>
-                  ))}
+              {/* Create Branch Input */}
+              {isCreatingBranch && (
+                <div className="flex items-center gap-1.5 pt-1">
+                  <input
+                    value={branchName}
+                    onChange={e => setBranchName(e.target.value)}
+                    placeholder="branch-name"
+                    disabled={busy}
+                    className="flex-1 border border-slate-200 dark:border-white/10 rounded-lg px-2.5 py-1 text-xs bg-white dark:bg-[#141414] text-slate-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-blue-500"
+                    onKeyDown={e => {
+                      if (e.key === 'Enter' && branchName.trim()) {
+                        void run('create-branch', { name: branchName.trim() });
+                        setBranchName('');
+                        setIsCreatingBranch(false);
+                      }
+                    }}
+                  />
+                  <button
+                    disabled={busy || !branchName.trim()}
+                    onClick={() => {
+                      void run('create-branch', { name: branchName.trim() });
+                      setBranchName('');
+                      setIsCreatingBranch(false);
+                    }}
+                    className="px-2.5 py-1 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-medium transition-colors disabled:opacity-50 cursor-pointer"
+                  >
+                    Create
+                  </button>
                 </div>
               )}
             </div>
-          ) : pulls.length === 0 ? (
-            <div className="text-xs text-[#8B949E] py-6 text-center px-2 leading-relaxed">
-              No open pull requests found{prRepoLabel ? ` on ${prRepoLabel}` : ''}. Add a GitHub PAT in Settings &gt; BYOK Keys for private repos or write actions.
-            </div>
-          ) : (
-            <div className="flex flex-col gap-1.5">
-              {pulls.map((pr) => (
-                <button
-                  key={pr.number}
-                  onClick={() => handleSelectPr(pr)}
-                  className="text-left p-2.5 rounded-lg bg-[#0D1117] hover:bg-white/5 border border-[#30363D] transition-colors"
-                >
-                  <div className="flex items-center gap-1.5 text-xs font-medium text-white">
-                    <GitPullRequest size={13} className="text-emerald-400 shrink-0" />
-                    <span className="truncate">#{pr.number} {pr.title}</span>
+
+            {/* Commit Message Box */}
+            <div className="p-3 border-b border-slate-200 dark:border-[#2A2A2A] space-y-2">
+              {status.pendingCommit ? (
+                <div className="p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/20 text-amber-700 dark:text-amber-400 space-y-1.5">
+                  <div className="font-semibold text-[11px] flex items-center gap-1">
+                    <Check size={12} />
+                    <span>Commit Queued (Unpushed)</span>
                   </div>
-                  <div className="text-[10px] text-[#8B949E] font-mono mt-1">
-                    {pr.headRef} &rarr; {pr.baseRef} · @{pr.author}
+                  <div className="text-[11px] font-mono break-words">
+                    {status.pendingCommit.sha.slice(0, 8)}: {status.pendingCommit.message}
                   </div>
-                </button>
-              ))}
+                  <div className="flex items-center gap-2 pt-1">
+                    <button
+                      onClick={() => void run('push')}
+                      disabled={busy}
+                      className="flex-1 px-2.5 py-1 bg-amber-600 hover:bg-amber-500 text-white rounded-md text-xs font-medium transition-colors flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50"
+                    >
+                      <Upload size={12} />
+                      <span>Push to GitHub</span>
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  <textarea
+                    value={message}
+                    onChange={e => setMessage(e.target.value)}
+                    placeholder="Commit message (Ctrl+Enter to commit)..."
+                    rows={2}
+                    disabled={busy}
+                    onKeyDown={e => {
+                      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                        void handleCommit();
+                      }
+                    }}
+                    className="w-full border border-slate-200 dark:border-white/10 rounded-lg p-2 bg-transparent text-xs text-slate-900 dark:text-white placeholder:text-slate-400 resize-none focus:outline-none focus:ring-1 focus:ring-blue-500"
+                  />
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      data-testid="generate-commit-msg-btn"
+                      title="Generate commit message from staged or working tree diff"
+                      disabled={busy || generatingCommitMsg || !allChanges.length}
+                      onClick={() => void handleGenerateCommitMessage()}
+                      className="py-1.5 px-2.5 border border-slate-200 dark:border-white/10 hover:bg-slate-100 dark:hover:bg-white/5 text-slate-700 dark:text-slate-300 rounded-lg text-xs transition-colors flex items-center justify-center gap-1 disabled:opacity-40 cursor-pointer shrink-0"
+                    >
+                      {generatingCommitMsg ? <LoaderCircle size={13} className="animate-spin text-blue-500" /> : <Sparkles size={13} className="text-blue-500" />}
+                      <span>Generate</span>
+                    </button>
+                    <button
+                      disabled={busy || isDetachedHead || !message.trim() || !allChanges.length}
+                      onClick={() => void handleCommit()}
+                      className="flex-1 py-1.5 px-3 bg-blue-600 hover:bg-blue-500 text-white font-medium rounded-lg text-xs transition-colors flex items-center justify-center gap-1.5 disabled:opacity-40 cursor-pointer"
+                    >
+                      <GitCommitHorizontal size={13} />
+                      <span>Commit</span>
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
-          )}
-        </div>
-      ) : (
-      <div className="p-3 flex flex-col gap-3 flex-1 overflow-y-auto">
-        {/* BugBot PR Review Quick Action */}
-        <button
-          onClick={() => document.dispatchEvent(new Event('open-bugbot'))}
-          className="w-full py-1.5 px-3 rounded-lg bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/30 text-xs font-medium flex items-center justify-center gap-1.5 transition-colors"
-        >
-          <Bug size={13} /> BugBot Automated PR Review
-        </button>
 
-        {/* Commit Input Box */}
-        <div className="flex flex-col gap-2">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[10px] font-semibold uppercase tracking-wider text-[#8B949E]">
-              Commit Message
-            </span>
-            <button
-              type="button"
-              onClick={handleGenerateCommitMessage}
-              disabled={isGenerating}
-              className="flex items-center gap-1 px-2 py-0.5 rounded bg-purple-500/10 hover:bg-purple-500/20 text-purple-300 text-[10px] font-medium border border-purple-500/30 transition-colors disabled:opacity-50"
-              title="Generate commit message with Gemini 4 Hydrogen"
-            >
-              {isGenerating ? <Loader2 size={11} className="animate-spin" /> : <Sparkles size={11} />}
-              AI Msg
-            </button>
-          </div>
-          <textarea
-            value={commitMessage}
-            onChange={(e) => setCommitMessage(e.target.value)}
-            placeholder="Commit message..."
-            rows={3}
-            className="w-full bg-[#0D1117] border border-[#30363D] rounded-lg p-2.5 text-xs text-white placeholder:text-[#8B949E] outline-none focus:border-purple-500 transition-colors resize-none"
-          />
-
-          {commitError && (
-            <div className="text-[11px] text-red-400 bg-red-500/10 border border-red-500/20 rounded px-2 py-1">
-              {commitError}
+            {/* Quick Action Buttons: Pull, Push, Diff All */}
+            <div className="px-3 py-2 border-b border-slate-200 dark:border-[#2A2A2A] flex items-center gap-1.5 bg-slate-50/30 dark:bg-white/[0.01]">
+              <button
+                onClick={() => void run('pull')}
+                disabled={busy}
+                title="Pull latest changes from branch"
+                className="flex-1 py-1 px-2 border border-slate-200 dark:border-white/10 rounded-md hover:bg-slate-100 dark:hover:bg-white/5 text-slate-700 dark:text-slate-300 transition-colors flex items-center justify-center gap-1 text-[11px] cursor-pointer disabled:opacity-50"
+              >
+                <Download size={12} />
+                <span>Pull</span>
+              </button>
+              <button
+                onClick={() => void run('push')}
+                disabled={busy || !status.pendingCommit}
+                title={status.pendingCommit ? 'Push pending commit' : 'Create a commit first'}
+                className="flex-1 py-1 px-2 border border-slate-200 dark:border-white/10 rounded-md hover:bg-slate-100 dark:hover:bg-white/5 text-slate-700 dark:text-slate-300 transition-colors flex items-center justify-center gap-1 text-[11px] cursor-pointer disabled:opacity-40"
+              >
+                <Upload size={12} />
+                <span>Push</span>
+              </button>
+              <button
+                onClick={() => void openDiffForFile()}
+                disabled={busy || !allChanges.length}
+                title="Review all changes in Monaco Diff Editor"
+                className="flex-1 py-1 px-2 border border-slate-200 dark:border-white/10 rounded-md hover:bg-slate-100 dark:hover:bg-white/5 text-slate-700 dark:text-slate-300 transition-colors flex items-center justify-center gap-1 text-[11px] cursor-pointer disabled:opacity-40"
+              >
+                <Eye size={12} />
+                <span>Review</span>
+              </button>
             </div>
-          )}
 
-          <button
-            onClick={handleCommit}
-            disabled={!commitMessage.trim()}
-            className={cn(
-              'w-full py-2 rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 transition-colors',
-              commitMessage.trim()
-                ? 'bg-purple-600 hover:bg-purple-500 text-white shadow-sm'
-                : 'bg-white/5 text-[#8B949E] cursor-not-allowed'
-            )}
-          >
-            {isCommitted ? (
-              <>
-                <CheckCheck size={14} className="text-emerald-400" /> Committed!
-              </>
-            ) : (
-              <>
-                <Check size={14} /> Commit {stagedFiles.length > 0 ? `(${stagedFiles.length} Staged)` : 'Changes'}
-              </>
-            )}
-          </button>
-        </div>
-
-        {/* Real Git Repo View */}
-        {workspaceMode === 'local' && isRepo ? (
-          <>
-            {stagedFiles.length > 0 && (
-              <div className="flex flex-col gap-1 mt-1">
-                <div className="flex items-center justify-between text-xs text-[#8B949E] pb-1 border-b border-[#30363D]/60">
-                  <span className="font-semibold uppercase tracking-wider text-[10px]">
-                    Staged Changes ({stagedFiles.length})
+            {/* Staged Changes Section */}
+            {stagedChanges.length > 0 && (
+              <div className="border-b border-slate-200 dark:border-[#2A2A2A]">
+                <div className="px-3 py-1.5 flex items-center justify-between bg-slate-100/50 dark:bg-white/[0.02]">
+                  <span className="font-semibold text-[11px] uppercase tracking-wider text-slate-500">
+                    Staged Changes ({stagedChanges.length})
                   </span>
                   <button
-                    onClick={() => handleUnstage([])}
-                    className="text-[10px] text-[#8B949E] hover:text-white"
-                    title="Unstage all"
+                    onClick={unstageAll}
+                    className="text-[10px] text-blue-500 hover:underline cursor-pointer"
                   >
                     Unstage All
                   </button>
                 </div>
-                {stagedFiles.map((file) => (
-                  <div
-                    key={`staged-${file.path}`}
-                    className="flex items-center justify-between p-1.5 rounded hover:bg-white/5 text-xs group"
-                  >
+                <div className="divide-y divide-slate-100 dark:divide-white/[0.03]">
+                  {stagedChanges.map(change => (
                     <div
-                      onClick={() => openFile(file.path)}
-                      className="flex items-center gap-2 truncate cursor-pointer flex-1"
+                      key={change.path}
+                      className="group px-3 py-1.5 hover:bg-slate-50 dark:hover:bg-white/[0.03] flex items-center justify-between text-xs transition-colors"
                     >
-                      <FileCode size={13} className="text-emerald-400 shrink-0" />
-                      <span className="truncate font-mono text-[11px] text-[#C9D1D9]">{file.path}</span>
-                    </div>
-                    <div className="flex items-center gap-1">
                       <button
-                        onClick={() => handleUnstage([file.path])}
-                        className="p-0.5 text-[#8B949E] hover:text-white opacity-0 group-hover:opacity-100"
-                        title="Unstage file"
+                        onClick={() => void openDiffForFile(change.path)}
+                        className="flex items-center gap-2 truncate text-left flex-1 cursor-pointer"
                       >
-                        <Minus size={12} />
+                        <span
+                          className={cn(
+                            "font-mono font-bold text-[10px] shrink-0",
+                            change.status === 'added' ? 'text-emerald-500' :
+                            change.status === 'deleted' ? 'text-rose-500' :
+                            'text-amber-500'
+                          )}
+                        >
+                          {change.status === 'added' ? 'A' : change.status === 'deleted' ? 'D' : 'M'}
+                        </span>
+                        <span className="truncate text-slate-800 dark:text-slate-200 text-[11px] font-mono">
+                          {change.path}
+                        </span>
                       </button>
-                      <span className="text-[10px] font-bold text-emerald-400 font-mono px-1 rounded bg-emerald-400/10">
-                        {file.indexStatus}
-                      </span>
+                      <div className="opacity-0 group-hover:opacity-100 flex items-center gap-1 shrink-0 transition-opacity">
+                        <button
+                          title="Unstage file"
+                          onClick={() => toggleStage(change.path)}
+                          className="p-1 rounded hover:bg-slate-200 dark:hover:bg-white/10 text-slate-500 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                        >
+                          -
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  ))}
+                </div>
               </div>
             )}
 
-            <div className="flex flex-col gap-1 mt-1">
-              <div className="flex items-center justify-between text-xs text-[#8B949E] pb-1 border-b border-[#30363D]/60">
-                <span className="font-semibold uppercase tracking-wider text-[10px]">
-                  Changes ({unstagedFiles.length})
+            {/* Changes (Unstaged) Section */}
+            <div className="border-b border-slate-200 dark:border-[#2A2A2A]">
+              <div className="px-3 py-1.5 flex items-center justify-between bg-slate-100/50 dark:bg-white/[0.02]">
+                <span className="font-semibold text-[11px] uppercase tracking-wider text-slate-500">
+                  Changes ({unstagedChanges.length})
                 </span>
-                {unstagedFiles.length > 0 && (
+                {unstagedChanges.length > 0 && (
                   <button
-                    onClick={() => handleStage([])}
-                    className="text-[10px] text-[#8B949E] hover:text-white"
-                    title="Stage all"
+                    onClick={stageAll}
+                    className="text-[10px] text-blue-500 hover:underline cursor-pointer"
                   >
                     Stage All
                   </button>
                 )}
               </div>
 
-              {unstagedFiles.length === 0 ? (
-                <div className="text-xs text-[#8B949E] italic py-3 text-center">
-                  Working tree clean.
+              {unstagedChanges.length > 0 ? (
+                <div className="divide-y divide-slate-100 dark:divide-white/[0.03]">
+                  {unstagedChanges.map(change => (
+                    <div
+                      key={change.path}
+                      className="group px-3 py-1.5 hover:bg-slate-50 dark:hover:bg-white/[0.03] flex items-center justify-between text-xs transition-colors"
+                    >
+                      <button
+                        onClick={() => void openDiffForFile(change.path)}
+                        className="flex items-center gap-2 truncate text-left flex-1 cursor-pointer"
+                      >
+                        <span
+                          className={cn(
+                            "font-mono font-bold text-[10px] shrink-0",
+                            change.status === 'added' ? 'text-emerald-500' :
+                            change.status === 'deleted' ? 'text-rose-500' :
+                            'text-amber-500'
+                          )}
+                        >
+                          {change.status === 'added' ? 'A' : change.status === 'deleted' ? 'D' : 'M'}
+                        </span>
+                        <span className="truncate text-slate-800 dark:text-slate-200 text-[11px] font-mono">
+                          {change.path}
+                        </span>
+                      </button>
+                      <div className="opacity-0 group-hover:opacity-100 flex items-center gap-1 shrink-0 transition-opacity">
+                        <button
+                          title="Stage file"
+                          onClick={() => toggleStage(change.path)}
+                          className="p-1 rounded hover:bg-slate-200 dark:hover:bg-white/10 text-slate-500 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                        >
+                          +
+                        </button>
+                        <button
+                          title="Discard file changes"
+                          onClick={() => setDiscardingPath(change.path)}
+                          className="p-1 rounded hover:bg-rose-100 dark:hover:bg-rose-500/20 text-slate-500 hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer"
+                        >
+                          <Undo2 size={12} />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
                 </div>
               ) : (
-                unstagedFiles.map((file) => (
-                  <div
-                    key={`unstaged-${file.path}`}
-                    className="flex items-center justify-between p-1.5 rounded hover:bg-white/5 text-xs group"
-                  >
-                    <div
-                      onClick={() => openFile(file.path)}
-                      className="flex items-center gap-2 truncate cursor-pointer flex-1"
-                    >
-                      <FileCode size={13} className="text-[#8B949E] group-hover:text-purple-400 shrink-0" />
-                      <span className="truncate font-mono text-[11px] text-[#C9D1D9]">{file.path}</span>
-                    </div>
-                    <div className="flex items-center gap-1">
-                      <button
-                        onClick={() => handleStage([file.path])}
-                        className="p-0.5 text-[#8B949E] hover:text-white opacity-0 group-hover:opacity-100"
-                        title="Stage file"
-                      >
-                        <Plus size={12} />
-                      </button>
-                      <span className="text-[10px] font-bold text-yellow-400 font-mono px-1 rounded bg-yellow-400/10">
-                        {file.worktreeStatus === '?' || file.indexStatus === '?' ? 'U' : file.worktreeStatus}
-                      </span>
-                    </div>
-                  </div>
-                ))
+                <div className="p-4 text-center text-slate-400 dark:text-slate-500 text-[11px]">
+                  Working tree clean.
+                </div>
               )}
             </div>
 
-            {recentCommits.length > 0 && (
-              <div className="flex flex-col gap-1.5 mt-2 pt-2 border-t border-[#30363D]/60">
-                <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-[#8B949E]">
-                  <History size={11} /> Recent Commits
-                </div>
-                {recentCommits.map((c) => (
-                  <div key={c.hash} className="text-[11px] px-1.5 py-1 rounded bg-[#0D1117] border border-[#30363D]/50">
-                    <div className="text-[#C9D1D9] truncate">{c.message}</div>
-                    <div className="text-[10px] text-[#8B949E] font-mono mt-0.5 flex justify-between">
-                      <span>{c.hash} · {c.author}</span>
-                      <span>{c.relativeTime}</span>
-                    </div>
-                  </div>
-                ))}
+            {/* Remote Changes Notification */}
+            {status.remoteChanges && status.remoteChanges.length > 0 && (
+              <div className="p-3 bg-amber-500/10 border-b border-amber-500/20 text-amber-700 dark:text-amber-400 text-xs flex items-center justify-between">
+                <span>Remote has {status.remoteChanges.length} unpulled change(s).</span>
+                <button
+                  onClick={() => void run('pull')}
+                  disabled={busy}
+                  className="font-medium underline ml-2 cursor-pointer"
+                >
+                  Pull now
+                </button>
               </div>
             )}
-          </>
-        ) : (
-          /* Virtual Mode Fallback */
-          <div className="flex flex-col gap-1 mt-2">
-            <div className="flex items-center justify-between text-xs text-[#8B949E] pb-1 border-b border-[#30363D]/60">
-              <span className="font-semibold uppercase tracking-wider text-[11px]">
-                Changes ({virtualChanged.length})
-              </span>
+
+            {/* Pull Requests Section */}
+            <div className="p-3 border-b border-slate-200 dark:border-[#2A2A2A] space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold uppercase tracking-wider text-[11px] text-slate-500">
+                  Pull Requests
+                </span>
+                <button
+                  onClick={() => setShowPRModal(true)}
+                  disabled={busy || !status.branch || status.branch === status.defaultBranch}
+                  className="text-[11px] text-blue-600 dark:text-blue-400 font-medium hover:underline flex items-center gap-1 disabled:opacity-40 cursor-pointer"
+                >
+                  <Plus size={11} />
+                  <span>Create PR</span>
+                </button>
+              </div>
+
+              {status.pullRequests && status.pullRequests.length > 0 ? (
+                <div className="space-y-1.5 pt-1">
+                  {status.pullRequests.map(pr => (
+                    <div
+                      key={pr.number}
+                      className="p-2 rounded-lg border border-slate-200 dark:border-white/5 bg-slate-50/50 dark:bg-white/[0.02] text-xs hover:border-blue-500/50 transition-colors"
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="font-medium text-slate-900 dark:text-white truncate">
+                          #{pr.number} {pr.title}
+                        </span>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            data-testid="ai-review-pr-btn"
+                            onClick={() => void handleAiReviewPR(pr.number)}
+                            disabled={busy || reviewingPrNumber === pr.number}
+                            title="Run AI diff review & post comment (never self-approves)"
+                            className="p-1 hover:bg-slate-200 dark:hover:bg-white/10 rounded text-slate-500 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 transition-colors cursor-pointer disabled:opacity-40"
+                          >
+                            {reviewingPrNumber === pr.number ? <LoaderCircle size={12} className="animate-spin text-blue-500" /> : <MessageSquare size={12} />}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openDiffForPR(pr.number, pr.title)}
+                            title="Inspect changed files"
+                            className="p-1 hover:bg-slate-200 dark:hover:bg-white/10 rounded text-slate-500 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 transition-colors cursor-pointer"
+                          >
+                            <Eye size={12} />
+                          </button>
+                          <a
+                            href={pr.url}
+                            target="_blank"
+                            rel="noreferrer"
+                            title="Open in GitHub"
+                            className="p-1 hover:bg-slate-200 dark:hover:bg-white/10 rounded text-slate-500 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 transition-colors cursor-pointer"
+                          >
+                            <ExternalLink size={12} />
+                          </a>
+                          <span className={cn(
+                            "text-[9px] font-mono uppercase font-bold px-1 py-0.5 rounded shrink-0",
+                            pr.merged ? 'bg-purple-500/10 text-purple-600 dark:text-purple-400' :
+                            pr.state === 'open' ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400' :
+                            'bg-slate-200 dark:bg-white/10 text-slate-600 dark:text-slate-400'
+                          )}>
+                            {pr.merged ? 'merged' : pr.state}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
+                        {pr.head} → {pr.base}
+                      </div>
+                      {prReviewSummary?.prNumber === pr.number && (
+                        <div className="mt-1.5 p-1.5 rounded bg-blue-500/10 border border-blue-500/20 text-[10px] text-blue-700 dark:text-blue-300">
+                          AI Review posted ({prReviewSummary.findingsCount} finding{prReviewSummary.findingsCount === 1 ? '' : 's'}) — event: COMMENT
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="text-[11px] text-slate-400 dark:text-slate-500">
+                  No open pull requests for this repository.
+                </div>
+              )}
             </div>
 
-            {virtualChanged.length === 0 ? (
-              <div className="text-xs text-[#8B949E] italic py-4 text-center">
-                No unstaged changes in working tree.
-              </div>
-            ) : (
-              virtualChanged.map((file) => (
-                <div
-                  key={file.id}
-                  onClick={() => openFile(file.id)}
-                  className="flex items-center justify-between p-1.5 rounded hover:bg-white/5 cursor-pointer text-xs group transition-colors"
+            {/* Recent Commits Section */}
+            <div className="p-3 border-b border-slate-200 dark:border-[#2A2A2A] space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold uppercase tracking-wider text-[11px] text-slate-500">
+                  Recent Commits
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void loadRecentCommits()}
+                  disabled={busy || loadingCommits}
+                  className="text-[11px] text-blue-600 dark:text-blue-400 font-medium hover:underline flex items-center gap-1 disabled:opacity-40 cursor-pointer"
+                  title="Fetch latest commits"
                 >
-                  <div className="flex items-center gap-2 truncate">
-                    <FileCode size={13} className="text-[#8B949E] group-hover:text-purple-400 shrink-0" />
-                    <span className="truncate font-mono text-[11px] text-[#C9D1D9]">{file.path}</span>
-                  </div>
-                  <span className="text-[10px] font-bold text-yellow-400 font-mono px-1 rounded bg-yellow-400/10 shrink-0">
-                    {file.status}
-                  </span>
+                  <RefreshCw size={11} className={loadingCommits ? "animate-spin" : ""} />
+                  <span>Fetch</span>
+                </button>
+              </div>
+
+              {recentCommits.length > 0 ? (
+                <div className="space-y-1.5 pt-1">
+                  {recentCommits.slice(0, 8).map(commit => (
+                    <div
+                      key={commit.sha}
+                      className="p-2 rounded-lg border border-slate-200 dark:border-white/5 bg-slate-50/50 dark:bg-white/[0.02] text-xs hover:border-blue-500/50 transition-colors"
+                    >
+                      <div className="flex items-start justify-between gap-1">
+                        <div className="truncate flex-1">
+                          <p className="font-medium text-slate-900 dark:text-white truncate" title={commit.message}>
+                            {commit.message}
+                          </p>
+                          <div className="flex items-center gap-2 text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
+                            <span className="font-mono text-blue-500">{commit.sha.slice(0, 7)}</span>
+                            <span>•</span>
+                            <span className="truncate">{commit.author.name}</span>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => void openDiffForCommit(commit)}
+                            disabled={busy}
+                            title="View commit diff in FLOAT IDE"
+                            className="p-1 hover:bg-slate-200 dark:hover:bg-white/10 rounded text-slate-500 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 transition-colors cursor-pointer"
+                          >
+                            <Eye size={12} />
+                          </button>
+                          {commit.htmlUrl && (
+                            <a
+                              href={commit.htmlUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              title="View commit on remote"
+                              className="p-1 hover:bg-slate-200 dark:hover:bg-white/10 rounded text-slate-500 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 transition-colors cursor-pointer"
+                            >
+                              <ExternalLink size={12} />
+                            </a>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
                 </div>
-              ))
-            )}
+              ) : (
+                <div className="text-[11px] text-slate-400 dark:text-slate-500">
+                  {loadingCommits ? 'Loading latest commits...' : 'No recent commits loaded. Click Fetch to retrieve.'}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Operation Progress Display */}
+        {(busy || progress.length > 0) && (
+          <div aria-live="polite" className="p-3 border-t border-slate-200 dark:border-[#2A2A2A] space-y-1 bg-slate-50/50 dark:bg-white/[0.01]">
+            <div className="font-medium flex items-center gap-1.5 text-xs text-slate-700 dark:text-slate-300">
+              {busy && <LoaderCircle size={13} className="animate-spin text-blue-500" />}
+              <span>Operation status</span>
+            </div>
+            <div className="space-y-0.5 font-mono text-[10px] text-slate-500 dark:text-slate-400 max-h-24 overflow-y-auto">
+              {progress.map((line, index) => (
+                <div key={index} className="break-words">{line}</div>
+              ))}
+            </div>
           </div>
         )}
       </div>
+
+      {/* Monaco Diff Viewer Modal */}
+      {diffPatches && diffPatches.length > 0 && (
+        <GitDiffModal
+          patches={diffPatches}
+          initialPath={diffInitialPath}
+          title={diffTitle}
+          onClose={() => {
+            setDiffPatches(null);
+            setDiffTitle(undefined);
+          }}
+        />
+      )}
+
+      {/* Create Pull Request Modal */}
+      {showPRModal && status && (
+        <CreatePullRequestModal
+          projectId={projectId}
+          branch={status.branch || 'main'}
+          defaultBranch={status.defaultBranch || 'main'}
+          branches={status.branches || []}
+          busy={busy}
+          onSubmit={async (title, body, base) => {
+            await run('create-pr', { title, body, base });
+            setShowPRModal(false);
+          }}
+          onClose={() => setShowPRModal(false)}
+        />
+      )}
+
+      {/* Discard Confirmation Modal */}
+      {discardingPath && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm">
+          <div className="relative w-full max-w-sm bg-white dark:bg-[#141414] border border-slate-200 dark:border-white/10 rounded-2xl shadow-2xl p-5 flex flex-col gap-3 text-slate-900 dark:text-white">
+            <h4 className="font-semibold text-sm">Discard changes?</h4>
+            <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+              Are you sure you want to discard local changes in{' '}
+              <strong className="font-mono text-slate-800 dark:text-slate-200">{discardingPath}</strong>?
+              This action cannot be undone.
+            </p>
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-200 dark:border-white/10">
+              <button
+                onClick={() => setDiscardingPath(null)}
+                className="px-3 py-1.5 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/5 transition-colors cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={() => void handleDiscard(discardingPath)}
+                className="px-3 py-1.5 rounded-lg text-xs font-medium text-white bg-rose-600 hover:bg-rose-500 transition-colors cursor-pointer"
+              >
+                Discard Changes
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

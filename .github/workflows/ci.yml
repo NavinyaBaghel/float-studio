@@ -1,0 +1,141 @@
+name: FLOAT Studio CI
+
+permissions:
+  contents: read
+
+on:
+  push:
+    branches:
+      - main
+      - master
+      - "integration/**"
+      - "release-candidate/**"
+  pull_request:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+concurrency:
+  group: float-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify-linux:
+    name: Linux typecheck, build, security and regression suite
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      NODE_OPTIONS: "--max-old-space-size=6144"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install locked dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: TypeScript check
+        run: npm run lint
+
+      - name: Production web and server build
+        run: npm run build
+
+      - name: Build FLOAT daemon worker
+        run: npm run build:float-daemon-worker
+
+      - name: Build built-in extensions
+        run: npm run build:extensions
+
+      - name: Prepare Composer sandbox image
+        run: docker pull node:22-bookworm-slim
+
+      - name: Run complete repository test suite
+        run: npm test
+
+      - name: Runtime dependency audit
+        run: npm audit --omit=dev --audit-level=high
+
+  verify-windows-security:
+    name: Windows extension security tests
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      NODE_OPTIONS: "--max-old-space-size=4096"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install locked dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: TypeScript check
+        run: npm run lint
+
+      - name: Run Windows extension security tests
+        run: npx vitest run tests/extensions/security/ --reporter=verbose
+
+  build-windows-native-launcher:
+    name: Build Windows native AppContainer launcher
+    if: ${{ hashFiles('src/extensions/security/native/Cargo.toml') != '' }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Rust MSVC toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Configure MSVC developer environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Build and test Rust launcher
+        shell: pwsh
+        run: |
+          cargo test --manifest-path src/extensions/security/native/Cargo.toml --target x86_64-pc-windows-msvc
+          cargo build --release --manifest-path src/extensions/security/native/Cargo.toml --target x86_64-pc-windows-msvc
+          $exe = Get-ChildItem "src/extensions/security/native/target/x86_64-pc-windows-msvc/release" -Filter "*.exe" | Select-Object -First 1
+          if (-not $exe) { throw "Rust launcher executable was not produced." }
+          Get-FileHash $exe.FullName -Algorithm SHA256 | Format-List
+
+      - name: Compile C++ fallback
+        shell: pwsh
+        run: |
+          $source = "src/extensions/security/native/win32-launcher.cpp"
+          if (Test-Path $source) {
+            cl.exe /nologo /DWIN32 /D_WINDOWS /EHsc /MD /O2 /Fe:win32-launcher.exe $source /link advapi32.lib userenv.lib
+            if (-not (Test-Path "win32-launcher.exe")) { throw "C++ fallback executable was not produced." }
+            Get-FileHash "win32-launcher.exe" -Algorithm SHA256 | Format-List
+          }
+
+      - name: Upload native launcher artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: float-windows-native-launcher
+          path: |
+            src/extensions/security/native/target/x86_64-pc-windows-msvc/release/*.exe
+            win32-launcher.exe
+          if-no-files-found: error
+          retention-days: 14

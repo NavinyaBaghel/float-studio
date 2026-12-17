@@ -1,479 +1,400 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useIDEStore } from '../../store';
-import { useComposerStore } from '../../store/composerStore';
-import {
-  X,
-  Sparkles,
-  Play,
-  RotateCcw,
-  AlertCircle,
-  AlertTriangle,
-  Info,
-  CheckCircle,
-  Trash2,
-  Terminal as TerminalIcon,
-  ChevronRight,
-  ArrowRight,
-  Loader2,
-} from 'lucide-react';
+import { useValidationStore } from '../../store/validationStore';
+import { X, Trash2, Play, Terminal as TerminalIcon, AlertCircle, FileText, Loader2, CheckCircle2, Square, Shield, Sparkles } from 'lucide-react';
 import { cn, flattenFileTree } from '../../lib/utils';
-import { getByokHeaders } from '../../lib/floatBrain';
+import { executeProjectCommand } from '../../services/projectExecution';
+import { ValidationPanel } from '../../components/panels/ValidationPanel';
+import { isShellCommand, runShell } from '../float/sandbox';
+import { sandboxFs } from '../float/workspaceFs';
+import { auth } from '../../lib/firebase';
 
 export function BottomPanel() {
   const {
     toggleBottomPanel,
     terminalEntries,
     addTerminalEntry,
-    files,
-    openFile,
-    diagnostics,
-    workspaceMode,
-    activeBottomTab: activeTab,
-    setActiveBottomTab: setActiveTab,
+    clearTerminal,
+    bottomPanelTab,
+    setBottomPanelTab,
+    executionOutput,
+    executionError,
+    lastExecutionTimeMs,
+    isRunningCode,
+    runActiveCode,
+    files
   } = useIDEStore();
-  const { openComposer, addMessage } = useComposerStore();
 
-  // Terminal state
-  const [input, setInput] = useState('');
-  const [history, setHistory] = useState<string[]>([]);
-  const [historyIndex, setHistoryIndex] = useState(-1);
-  const [showCmdK, setShowCmdK] = useState(false);
-  const [cmdKPrompt, setCmdKPrompt] = useState('');
-  const [cmdKError, setCmdKError] = useState<string | null>(null);
-  const [isGeneratingCmd, setIsGeneratingCmd] = useState(false);
-  const [wsConnected, setWsConnected] = useState(false);
-  const [isRunning, setIsRunning] = useState(false);
-  const [shellCwd, setShellCwd] = useState<string>('');
-  const wsRef = useRef<WebSocket | null>(null);
+  const handleDebugWithAI = (errorText: string) => {
+    if (!useIDEStore.getState().rightSidebarOpen) {
+      useIDEStore.getState().toggleRightSidebar();
+    }
+    useIDEStore.getState().addAiContext({
+      type: 'terminal',
+      name: 'Error Diagnostics',
+      content: errorText,
+      sizeBytes: errorText.length
+    });
+    useIDEStore.getState().setInitialPrompt(`Please analyze and fix this terminal error:\n\`\`\`\n${errorText}\n\`\`\``);
+  };
+
+  const { currentRun } = useValidationStore();
+  const valErrorCount = currentRun ? currentRun.errorCount : 0;
+
+  const [inputVal, setInputVal] = useState('');
+  const [isExecutingInput, setIsExecutingInput] = useState(false);
+  const [policyMode, setPolicyMode] = useState<'safe' | 'review' | 'allowlist' | 'manual' | 'sandboxed'>('sandboxed');
   const terminalEndRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const executionController = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    // Fetch execution policy from server
+    auth.currentUser?.getIdToken().then(token => {
+      if (!token) return;
+      fetch('/api/policy', {
+        headers: { 'Authorization': `Bearer ${token}` }
+      })
+        .then(res => res.json())
+        .then(data => {
+          if (data?.mode) setPolicyMode(data.mode);
+        })
+        .catch(() => {});
+    });
+  }, []);
+
+  const handlePolicyChange = async (newMode: 'safe' | 'review' | 'allowlist' | 'manual' | 'sandboxed') => {
+    setPolicyMode(newMode);
+    const token = await auth.currentUser?.getIdToken();
+    if (token) {
+      fetch('/api/policy', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`
+        },
+        body: JSON.stringify({ mode: newMode })
+      }).catch(() => {});
+    }
+  };
 
   useEffect(() => {
     terminalEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [terminalEntries]);
 
-  useEffect(() => {
-    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const ws = new WebSocket(`${protocol}//${window.location.host}/ws/terminal`);
-    wsRef.current = ws;
-
-    ws.onopen = () => setWsConnected(true);
-    ws.onclose = () => {
-      setWsConnected(false);
-      setIsRunning(false);
-    };
-    ws.onmessage = (ev) => {
-      try {
-        const msg = JSON.parse(ev.data);
-        if (msg.type === 'ready') {
-          if (msg.cwd) setShellCwd(msg.cwd);
-        } else if (msg.type === 'output') {
-          const text = String(msg.data || '').replace(/\x1b\[[0-9;]*m/g, '').trimEnd();
-          if (text) {
-            useIDEStore.getState().addTerminalEntry({
-              type: msg.stream === 'stderr' ? 'error' : 'output',
-              content: text,
-            });
-          }
-        } else if (msg.type === 'exit') {
-          setIsRunning(false);
-          if (msg.cwd) setShellCwd(msg.cwd);
-          if (typeof msg.code === 'number' && msg.code !== 0) {
-            useIDEStore.getState().addTerminalEntry({
-              type: 'error',
-              content: `Process exited with code ${msg.code}`,
-            });
-          }
-        }
-      } catch {
-        // Ignore malformed frame
-      }
-    };
-
-    return () => {
-      ws.close();
-      wsRef.current = null;
-    };
-  }, []);
-
-  const handleFixWithAI = (errorContent: string, context?: string) => {
-    openComposer();
-    const prompt = `Please fix this error:\n\n${errorContent}${context ? `\n\nContext: ${context}` : ''}`;
-    setTimeout(() => {
-      document.dispatchEvent(new CustomEvent('composer-prompt', { detail: { prompt } }));
-    }, 100);
-  };
-
-  const handleInterrupt = () => {
-    if (wsRef.current?.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify({ type: 'interrupt' }));
-    }
-  };
-
-  const executeCommand = (cmd: string) => {
+  const handleCommand = async (cmd: string) => {
     const trimmed = cmd.trim();
     if (!trimmed) return;
 
-    setHistory((prev) => [...prev, trimmed]);
-    setHistoryIndex(-1);
-
-    if (trimmed === 'clear' || trimmed === 'cls') {
-      useIDEStore.setState({ terminalEntries: [] });
-      return;
-    }
-
     addTerminalEntry({ type: 'command', content: trimmed });
+    setInputVal('');
 
-    // Execute via real WebSocket shell when connected
-    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-      setIsRunning(true);
-      wsRef.current.send(JSON.stringify({ type: 'exec', command: trimmed }));
+    const isDestructive = /^(?:rm\s|del\s|rmdir\s|git\s+(?:reset|clean|push|rebase)|npm\s+(?:uninstall|publish)|drop\s+table)/i.test(trimmed);
+    const isNetworkOrInstall = /^(?:npm\s+(?:install|i|add)|yarn\s+add|pnpm\s+add|pip\s+install|curl\s|wget\s)/i.test(trimmed);
+
+    if (isDestructive || isNetworkOrInstall) {
+      const promptText = isDestructive
+        ? `Command "${trimmed}" may delete files or overwrite history. Do you want to proceed?`
+        : `Command "${trimmed}" will install external packages or touch the network. Do you want to proceed?`;
+      if (typeof window !== 'undefined' && !window.confirm(promptText)) {
+        addTerminalEntry({ type: 'output', content: `[Cancelled by user: ${trimmed}]` });
+        return;
+      }
+    }
+
+    if (trimmed === 'clear') {
+      clearTerminal();
       return;
     }
 
-    // Fallback when WS is disconnected
-    const flat = flattenFileTree(files);
-    if (trimmed === 'ls' || trimmed === 'dir') {
-      const fileList = flat.map((f) => `${f.type === 'folder' ? '📁' : '📄'} ${f.path}`).join('   ');
-      addTerminalEntry({ type: 'output', content: fileList || 'Empty workspace.' });
-      return;
+    if (isShellCommand(trimmed)) {
+        setIsExecutingInput(true);
+        try {
+          const { output, code } = await runShell(trimmed, sandboxFs());
+          if (output) addTerminalEntry({ type: code === 0 ? 'output' : 'error', content: `[Browser worker] ${output}` });
+        } catch (err: any) {
+          addTerminalEntry({ type: 'error', content: err?.message || String(err) });
+        } finally {
+          setIsExecutingInput(false);
+        }
+        return;
     }
 
-    addTerminalEntry({
-      type: 'error',
-      content: 'Terminal WebSocket is disconnected. Reopen panel or check server connection.',
-    });
-  };
+    if (trimmed === 'help') {
+      addTerminalEntry({
+        type: 'output',
+        content: `FLOAT project terminal:
+  Commands execute in the authorized project’s isolated server container.
+  npm test / npm run lint / npm run build / npm run typecheck
+  python <file.py>, node <file.js>, git status, and other shell commands
+  clear               Clear the terminal screen
+  help                Display this assistance message
 
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Enter') {
-      executeCommand(input);
-      setInput('');
-    } else if (e.key === 'ArrowUp') {
-      if (history.length > 0) {
-        const nextIdx = historyIndex + 1 < history.length ? historyIndex + 1 : historyIndex;
-        setHistoryIndex(nextIdx);
-        setInput(history[history.length - 1 - nextIdx] || '');
-      }
-    } else if (e.key === 'ArrowDown') {
-      if (historyIndex > 0) {
-        const nextIdx = historyIndex - 1;
-        setHistoryIndex(nextIdx);
-        setInput(history[history.length - 1 - nextIdx] || '');
-      } else if (historyIndex === 0) {
-        setHistoryIndex(-1);
-        setInput('');
-      }
-    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
-      e.preventDefault();
-      setShowCmdK(!showCmdK);
-    }
-  };
-
-  const handleGenerateCommand = async () => {
-    if (!cmdKPrompt.trim() || isGeneratingCmd) return;
-    setIsGeneratingCmd(true);
-    setCmdKError(null);
-
-    try {
-      const response = await fetch('/api/ai/chat', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...getByokHeaders(),
-        },
-        body: JSON.stringify({
-          model: 'gemini-4-hydrogen',
-          messages: [
-            {
-              role: 'user',
-              parts: [
-                {
-                  text: `You are Terminal AI. Convert the following natural language request into a single, executable shell command. Output ONLY the raw shell command, nothing else.\nRequest: ${cmdKPrompt}`,
-                },
-              ],
-            },
-          ],
-        }),
+  Browser worker commands use the local limited sandbox, not a server shell.`
       });
+      return;
+    }
 
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok || !data.text) {
-        throw new Error(data.error || `AI command generation failed (HTTP ${response.status})`);
+    setIsExecutingInput(true);
+    const controller = new AbortController();
+    executionController.current = controller;
+    let stdout = '';
+    let stderr = '';
+    try {
+      const saveResult = await useIDEStore.getState().saveProject();
+      if (saveResult.status !== 'synced') throw new Error(saveResult.message);
+      const state = useIDEStore.getState();
+      if (!state.projectId) throw new Error('Save this workspace before running a server command.');
+      const virtualFiles = flattenFileTree(state.files).filter(file => file.type === 'file').map(file => ({ path: file.path, content: file.content }));
+      const result = await executeProjectCommand({
+        projectId: state.projectId,
+        command: trimmed,
+        files: virtualFiles,
+        signal: controller.signal,
+        onOutput: (stream, text) => {
+          if (stream === 'stdout') stdout += text;
+          else stderr += text;
+          addTerminalEntry({ type: stream === 'stdout' ? 'output' : 'error', content: text });
+        }
+      });
+      if (result.changedFiles?.length || result.deletedFiles?.length) {
+        useIDEStore.getState().applyExecutionChanges(result.changedFiles || [], result.deletedFiles || []);
+        const saveResult = await useIDEStore.getState().saveProject();
+        if (saveResult.status !== 'synced') throw new Error(saveResult.message);
       }
-      const generated = data.text.trim().replace(/^`+|`+$/g, '');
-      setInput(generated);
-      setShowCmdK(false);
-      setCmdKPrompt('');
-      setTimeout(() => inputRef.current?.focus(), 50);
+      const output = stdout + stderr;
+      const failure = result.status === 'succeeded' ? null : `${result.status === 'timed_out' ? 'Process timed out' : result.status === 'cancelled' ? 'Process cancelled' : 'Process exited with code ' + result.exitCode}${stderr ? `\n${stderr}` : ''}`;
+      useIDEStore.getState().setExecutionResult(output, failure, result.durationMs);
+      addTerminalEntry({ type: failure ? 'error' : 'output', content: `[${result.status}; exit code ${result.exitCode ?? 'unknown'}; ${result.durationMs}ms]` });
     } catch (err: any) {
-      setCmdKError(err?.message || 'Failed to generate command.');
+      if (controller.signal.aborted) {
+        const message = 'Process cancellation requested. The server is stopping the isolated container.';
+        addTerminalEntry({ type: 'error', content: message });
+        useIDEStore.getState().setExecutionResult(stdout + stderr, message, null);
+      } else {
+        const message = err?.message || String(err);
+        addTerminalEntry({ type: 'error', content: message });
+        useIDEStore.getState().setExecutionResult(stdout + stderr, message, null);
+      }
     } finally {
-      setIsGeneratingCmd(false);
+      executionController.current = null;
+      setIsExecutingInput(false);
     }
   };
-
-  // Compute problems dynamically from live Monaco diagnostics + terminal errors
-  const errorEntries = terminalEntries.filter((e) => e.type === 'error');
-  const totalProblems = diagnostics.length + errorEntries.length;
 
   return (
-    <div className="h-full flex flex-col bg-[#010409] font-sans min-w-0">
-      {/* Panel Tab Header */}
-      <div className="flex items-center justify-between gap-2 border-b border-[#30363D] select-none pr-2 shrink-0 h-9 bg-[#0B0E14] min-w-0 overflow-x-auto">
-        <div className="flex h-full shrink-0">
+    <div className="h-full flex flex-col bg-slate-50 dark:bg-[#080808]">
+      {/* Panel Tab Bar */}
+      <div className="flex items-center justify-between border-b border-slate-200 dark:border-[#2A2A2A] select-none pr-2 shrink-0 h-9 bg-slate-100/70 dark:bg-[#080808]">
+        <div className="flex h-full">
           <Tab
             name="TERMINAL"
-            icon={TerminalIcon}
-            isActive={activeTab === 'terminal'}
-            onClick={() => setActiveTab('terminal')}
-          />
-          <Tab
-            name="PROBLEMS"
-            icon={AlertCircle}
-            isActive={activeTab === 'problems'}
-            badge={totalProblems > 0 ? totalProblems : undefined}
-            onClick={() => setActiveTab('problems')}
+            icon={<TerminalIcon size={12} className="mr-1.5" />}
+            isActive={bottomPanelTab === 'terminal'}
+            onClick={() => setBottomPanelTab('terminal')}
           />
           <Tab
             name="OUTPUT"
-            icon={Info}
-            isActive={activeTab === 'output'}
-            onClick={() => setActiveTab('output')}
+            icon={<FileText size={12} className="mr-1.5" />}
+            isActive={bottomPanelTab === 'output'}
+            onClick={() => setBottomPanelTab('output')}
+          />
+          <Tab
+            name="PROBLEMS"
+            icon={<AlertCircle size={12} className="mr-1.5 text-amber-500" />}
+            count={executionError ? 1 : 0}
+            isActive={bottomPanelTab === 'problems'}
+            onClick={() => setBottomPanelTab('problems')}
+          />
+          <Tab
+            name="VALIDATION"
+            icon={<CheckCircle2 size={12} className={cn("mr-1.5", valErrorCount > 0 ? "text-rose-500" : "text-emerald-500")} />}
+            count={valErrorCount}
+            isActive={bottomPanelTab === 'validation'}
+            onClick={() => setBottomPanelTab('validation')}
           />
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
-          {activeTab === 'terminal' && (
+        <div className="flex items-center gap-1">
+          {/* Execution Policy Mode Selector (Phase 8) */}
+          <div className="flex items-center gap-1 mr-2 px-1.5 py-0.5 rounded text-[10px] bg-slate-200/60 dark:bg-white/5 border border-slate-200 dark:border-white/10 text-slate-600 dark:text-[#8B949E]">
+            <Shield size={11} className={policyMode === 'sandboxed' ? "text-emerald-500" : "text-blue-500"} />
+            <span className="font-semibold uppercase tracking-wider text-[9px]">Policy:</span>
+            <select
+              value={policyMode}
+              onChange={(e) => handlePolicyChange(e.target.value as any)}
+              className="bg-transparent outline-none cursor-pointer font-medium text-slate-800 dark:text-[#C9D1D9] text-[10px]"
+              title="Execution policy mode for commands and terminals"
+            >
+              <option value="sandboxed" className="dark:bg-[#141414]">Sandboxed (Default)</option>
+              <option value="safe" className="dark:bg-[#141414]">Safe (Auto-run harmless)</option>
+              <option value="review" className="dark:bg-[#141414]">Review (Prompt user)</option>
+              <option value="allowlist" className="dark:bg-[#141414]">Allowlist (Approved dev)</option>
+              <option value="manual" className="dark:bg-[#141414]">Manual (Interactive only)</option>
+            </select>
+          </div>
+
+          {bottomPanelTab === 'output' && (
+            <button
+              onClick={runActiveCode}
+              disabled={isRunningCode}
+              title="Run Python File"
+              className="flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-emerald-600 dark:text-emerald-400 hover:bg-slate-200 dark:hover:bg-[#1C1C1C] rounded transition-colors disabled:opacity-50 cursor-pointer"
+            >
+              {isRunningCode ? <Loader2 size={12} className="animate-spin" /> : <Play size={12} className="fill-current" />}
+              <span>{isRunningCode ? 'Running...' : 'Run'}</span>
+            </button>
+          )}
+
+          {bottomPanelTab === 'terminal' && (
             <>
-              <span className={cn(
-                'text-[10px] font-mono px-1.5 py-0.5 rounded border whitespace-nowrap',
-                wsConnected
-                  ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
-                  : 'bg-red-500/10 text-red-400 border-red-500/30'
-              )} title={shellCwd || 'Shell session'}>
-                {wsConnected ? (isRunning ? 'RUNNING' : 'LIVE SHELL') : 'OFFLINE'}
-              </span>
-              {isRunning && (
-                <button
-                  type="button"
-                  onClick={handleInterrupt}
-                  className="px-2 py-0.5 rounded text-[11px] font-mono bg-red-500/15 text-red-400 border border-red-500/30 hover:bg-red-500/25 transition-colors whitespace-nowrap"
-                  title="Interrupt process (Ctrl+C)"
-                >
-                  Stop (Ctrl+C)
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => {
-                  setCmdKError(null);
-                  setShowCmdK(!showCmdK);
-                }}
-                className="flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-mono bg-purple-500/10 text-purple-400 border border-purple-500/30 hover:bg-purple-500/20 transition-colors whitespace-nowrap"
-                title="Generate terminal command with AI (Cmd+K)"
-              >
-                <Sparkles size={11} /> Cmd+K AI
-              </button>
-              <button
-                type="button"
-                onClick={() => useIDEStore.setState({ terminalEntries: [] })}
-                className="p-1 text-[#8B949E] hover:text-white hover:bg-white/10 rounded transition-colors"
-                title="Clear Terminal"
-              >
-                <Trash2 size={13} />
-              </button>
+              {isExecutingInput && <button onClick={() => executionController.current?.abort()} title="Stop process" className="p-1 text-rose-500 hover:bg-slate-200 dark:hover:bg-[#1C1C1C] rounded"><Square size={13} fill="currentColor" /></button>}
+              <button onClick={clearTerminal} title="Clear Terminal" className="p-1 text-slate-400 dark:text-[#8B949E] hover:bg-slate-200 dark:hover:bg-[#1C1C1C] hover:text-slate-800 dark:hover:text-white rounded transition-colors cursor-pointer"><Trash2 size={13} /></button>
             </>
           )}
 
           <button
-            type="button"
             onClick={toggleBottomPanel}
-            className="p-1 text-[#8B949E] hover:bg-white/10 hover:text-white rounded transition-colors"
             title="Close Panel"
+            className="p-1 text-slate-400 dark:text-[#8B949E] hover:bg-slate-200 dark:hover:bg-[#1C1C1C] hover:text-slate-800 dark:hover:text-white rounded transition-colors cursor-pointer"
           >
             <X size={14} />
           </button>
         </div>
       </div>
 
-      {/* Terminal Cmd+K Floating Input */}
-      {showCmdK && activeTab === 'terminal' && (
-        <div className="border-b border-[#30363D] bg-[#12171F] flex flex-col gap-1.5 p-2 shrink-0 animate-in fade-in duration-100">
-          <div className="flex items-center gap-2">
-            <Sparkles size={14} className="text-purple-400 shrink-0 ml-1" />
-            <input
-              type="text"
-              value={cmdKPrompt}
-              onChange={(e) => setCmdKPrompt(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') handleGenerateCommand();
-                else if (e.key === 'Escape') setShowCmdK(false);
-              }}
-              placeholder="Describe what command you want (e.g. 'Search for console.log in src', 'Run test suite')..."
-              className="flex-1 bg-transparent text-xs text-white outline-none placeholder:text-[#8B949E]"
-              autoFocus
-            />
-            <button
-              type="button"
-              onClick={handleGenerateCommand}
-              disabled={!cmdKPrompt.trim() || isGeneratingCmd}
-              className="px-2.5 py-1 bg-purple-600 hover:bg-purple-500 text-white rounded text-xs font-medium flex items-center gap-1 transition-colors disabled:opacity-50"
-            >
-              {isGeneratingCmd ? <Loader2 size={12} className="animate-spin" /> : <ArrowRight size={12} />}
-              Generate
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowCmdK(false)}
-              className="p-1 text-[#8B949E] hover:text-white"
-            >
-              <X size={13} />
-            </button>
-          </div>
-          {cmdKError && (
-            <div className="text-[11px] text-red-400 bg-red-500/10 border border-red-500/20 rounded px-2 py-1">
-              {cmdKError}
-            </div>
-          )}
-        </div>
-      )}
+      {/* Panel Content */}
+      <div className={cn("flex-1 min-h-0", bottomPanelTab === 'validation' ? "overflow-hidden" : "overflow-y-auto p-2.5 font-mono text-xs")}>
+        {/* Validation Tab */}
+        {bottomPanelTab === 'validation' && (
+          <ValidationPanel />
+        )}
 
-      {/* Panel Content Body */}
-      <div className="flex-1 min-h-0 overflow-y-auto p-2 font-mono text-xs">
-        {activeTab === 'terminal' && (
-          <div className="flex flex-col gap-1 text-[#C9D1D9]">
-            {terminalEntries.length === 0 ? (
-              <div className="text-[#8B949E] italic px-2 py-1 text-xs">
-                Live shell ready {shellCwd ? `in ${shellCwd}` : ''}. Type real OS commands or press <span className="text-purple-400 font-semibold">Cmd+K</span> for AI command generation.
-              </div>
-            ) : (
-              terminalEntries.map((entry) => (
+        {/* Terminal Tab */}
+        {bottomPanelTab === 'terminal' && (
+          <div className="text-slate-800 dark:text-[#C9D1D9] flex flex-col min-h-full">
+            <div className="flex-1 space-y-1">
+              {terminalEntries.map(entry => (
                 <div
                   key={entry.id}
                   className={cn(
-                    'px-2 py-0.5 rounded leading-relaxed flex items-start justify-between group',
+                    "px-2 py-0.5 rounded leading-relaxed whitespace-pre-wrap break-all",
                     entry.type === 'error'
-                      ? 'bg-red-500/10 border border-red-500/20 text-red-400'
+                      ? "text-rose-500 bg-rose-500/5"
                       : entry.type === 'command'
-                      ? 'font-bold text-[#79C0FF]'
-                      : 'text-[#C9D1D9]'
+                        ? "font-semibold text-blue-600 dark:text-[#79C0FF]"
+                        : "text-slate-700 dark:text-[#C9D1D9]"
                   )}
                 >
-                  <div className="flex items-start gap-2 whitespace-pre-wrap flex-1">
-                    {entry.type === 'command' && <span className="text-[#7EE787] shrink-0">$</span>}
-                    <span>{entry.content}</span>
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex-1">
+                      {entry.type === 'command' && <span className="mr-2 text-emerald-600 dark:text-[#7EE787] select-none">$</span>}
+                      {entry.content}
+                    </div>
+                    {entry.type === 'error' && (
+                      <button
+                        type="button"
+                        onClick={() => handleDebugWithAI(entry.content)}
+                        className="shrink-0 px-2 py-0.5 rounded text-[10px] font-medium bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 dark:text-rose-400 border border-rose-500/20 flex items-center gap-1 cursor-pointer transition-colors"
+                        title="Send error to FLOAT AI to analyze and fix"
+                      >
+                        <Sparkles size={11} className="text-amber-500" />
+                        <span>Debug with AI</span>
+                      </button>
+                    )}
                   </div>
-
-                  {/* Fix with AI Button on Error Lines */}
-                  {entry.type === 'error' && (
-                    <button
-                      onClick={() => handleFixWithAI(entry.content)}
-                      className="ml-3 shrink-0 flex items-center gap-1 px-2 py-0.5 rounded bg-purple-600 hover:bg-purple-500 text-white text-[10px] font-sans font-medium transition-colors shadow-sm"
-                      title="Fix this error with Cursor Composer"
-                    >
-                      <Sparkles size={11} />
-                      Fix with AI
-                    </button>
-                  )}
                 </div>
-              ))
-            )}
-
-            {/* Terminal Input Line */}
-            <div className="flex items-center px-2 mt-2">
-              <span className="text-[#7EE787] mr-2 font-bold">$</span>
-              <input
-                ref={inputRef}
-                type="text"
-                value={input}
-                onChange={(e) => setInput(e.target.value)}
-                onKeyDown={handleKeyDown}
-                className="flex-1 bg-transparent outline-none caret-[#79C0FF] text-[#C9D1D9]"
-                placeholder={isRunning ? 'Process running (type stdin or click Stop)...' : 'Run real shell command (e.g. git status, npx tsc --noEmit, dir)...'}
-              />
+              ))}
+              <div ref={terminalEndRef} />
             </div>
-            <div ref={terminalEndRef} />
-          </div>
-        )}
 
-        {/* Problems Diagnostics Tab */}
-        {activeTab === 'problems' && (
-          <div className="flex flex-col gap-2 p-2">
-            {totalProblems === 0 ? (
-              <div className="flex items-center gap-2 text-emerald-400 py-3 px-2">
-                <CheckCircle size={15} />
-                <span>No problems detected in workspace files.</span>
-              </div>
-            ) : (
-              <>
-                {diagnostics.map((d) => (
-                  <div
-                    key={d.id}
-                    className="flex items-center justify-between p-2.5 bg-[#161B22] border border-[#30363D] rounded-lg text-xs"
-                  >
-                    <div
-                      onClick={() => openFile(d.filePath)}
-                      className="flex items-start gap-2.5 cursor-pointer flex-1 min-w-0"
-                    >
-                      {d.severity === 'error' ? (
-                        <AlertCircle size={15} className="text-red-400 shrink-0 mt-0.5" />
-                      ) : (
-                        <AlertTriangle size={15} className="text-amber-400 shrink-0 mt-0.5" />
-                      )}
-                      <div className="min-w-0">
-                        <div className="text-white font-medium truncate">{d.message}</div>
-                        <div className="text-[#8B949E] text-[11px] font-mono mt-0.5">
-                          {d.filePath}:{d.line}:{d.column} {d.source ? `(${d.source})` : ''}
-                        </div>
-                      </div>
-                    </div>
-
-                    <button
-                      onClick={() => handleFixWithAI(`${d.filePath}:${d.line}:${d.column} - ${d.message}`)}
-                      className="ml-3 shrink-0 flex items-center gap-1 px-2.5 py-1 bg-purple-600 hover:bg-purple-500 text-white rounded text-xs font-sans font-medium transition-colors"
-                    >
-                      <Sparkles size={12} />
-                      Fix with AI
-                    </button>
-                  </div>
-                ))}
-                {errorEntries.map((err, i) => (
-                  <div
-                    key={`term-err-${i}`}
-                    className="flex items-center justify-between p-2.5 bg-[#161B22] border border-[#30363D] rounded-lg text-xs"
-                  >
-                    <div className="flex items-start gap-2.5">
-                      <AlertCircle size={15} className="text-red-400 shrink-0 mt-0.5" />
-                      <div>
-                        <div className="text-white font-medium">{err.content.split('\n')[0]}</div>
-                        <div className="text-[#8B949E] text-[11px] font-mono mt-0.5">Terminal Diagnostic Output</div>
-                      </div>
-                    </div>
-
-                    <button
-                      onClick={() => handleFixWithAI(err.content)}
-                      className="flex items-center gap-1 px-2.5 py-1 bg-purple-600 hover:bg-purple-500 text-white rounded text-xs font-sans font-medium transition-colors"
-                    >
-                      <Sparkles size={12} />
-                      Fix with AI
-                    </button>
-                  </div>
-                ))}
-              </>
-            )}
+            <div className="flex items-center px-2 mt-2 pt-2 border-t border-slate-200/50 dark:border-[#2A2A2A]">
+              <span className="text-emerald-600 dark:text-[#7EE787] mr-2 select-none">$</span>
+              <input
+                type="text"
+                value={inputVal}
+                disabled={isExecutingInput}
+                onChange={(e) => setInputVal(e.target.value)}
+                className="flex-1 bg-transparent outline-none caret-blue-600 dark:caret-[#79C0FF] text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-[#555]"
+                placeholder={isExecutingInput ? 'Process running…' : 'Run a project command (e.g. npm test, git status, python main.py)…'}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && inputVal) {
+                    handleCommand(inputVal);
+                  }
+                }}
+              />
+              {isExecutingInput && <Loader2 size={13} className="animate-spin text-slate-400 ml-2" />}
+            </div>
           </div>
         )}
 
         {/* Output Tab */}
-        {activeTab === 'output' && (
-          <div className="p-2 space-y-2 text-xs font-mono text-[#8B949E]">
-            <div className="text-purple-400 font-semibold">[Float Studio AI Runtime]</div>
-            <div>• Cursor Tab Autocomplete Engine: READY</div>
-            <div>• Inline Edit (Cmd+K) Engine: READY</div>
-            <div>• Multi-File Composer (Cmd+I) Agent: READY</div>
-            <div>• Codebase Semantic Indexer: READY</div>
-            <div>• Connected Model Router: ACTIVE</div>
+        {bottomPanelTab === 'output' && (
+          <div className="space-y-2 text-slate-800 dark:text-[#C9D1D9]">
+            {isRunningCode ? (
+              <div className="flex items-center gap-2 text-blue-500 py-2 px-2">
+                <Loader2 size={14} className="animate-spin" />
+                <span>Executing an isolated project command...</span>
+              </div>
+            ) : executionOutput || executionError ? (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-[#8B949E] border-b border-slate-200 dark:border-[#2A2A2A] pb-1.5">
+                  <span className="flex items-center gap-1.5">
+                    <span className={cn("w-2 h-2 rounded-full", executionError ? "bg-rose-500" : "bg-emerald-500")} />
+                    Status: {executionError ? 'Exited with error' : 'Success'}
+                  </span>
+                  {lastExecutionTimeMs !== null && (
+                    <span>Execution time: {lastExecutionTimeMs}ms</span>
+                  )}
+                </div>
+
+                {executionOutput && (
+                  <div className="whitespace-pre-wrap leading-relaxed px-2 text-slate-800 dark:text-[#E6EDF3]">
+                    {executionOutput}
+                  </div>
+                )}
+
+                {executionError && (
+                  <div className="p-3 bg-rose-500/10 border border-rose-500/20 rounded-lg text-rose-500 font-mono text-xs whitespace-pre-wrap">
+                    {executionError}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="px-2 py-4 text-slate-500 dark:text-[#8B949E] flex flex-col gap-2">
+                <p>No output generated yet.</p>
+                <p className="text-[11px]">Run a project command in the Terminal, or click <strong className="text-emerald-500">Run</strong> to execute the active Python file in the isolated project runner.</p>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Problems Tab */}
+        {bottomPanelTab === 'problems' && (
+          <div className="space-y-2">
+            {executionError ? (
+              <div className="p-3 bg-rose-500/10 border border-rose-500/20 rounded-lg text-rose-500 font-mono text-xs flex items-start gap-2.5">
+                <AlertCircle size={16} className="shrink-0 mt-0.5" />
+                <div className="space-y-1 flex-1">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold">Project Execution / Validation Error</span>
+                    <button
+                      type="button"
+                      onClick={() => handleDebugWithAI(executionError)}
+                      className="px-2.5 py-1 rounded text-xs font-medium bg-rose-500/20 hover:bg-rose-500/30 text-rose-700 dark:text-rose-300 border border-rose-500/30 flex items-center gap-1.5 cursor-pointer transition-colors"
+                    >
+                      <Sparkles size={12} className="text-amber-500" />
+                      <span>Debug with AI</span>
+                    </button>
+                  </div>
+                  <div className="whitespace-pre-wrap opacity-90">{executionError}</div>
+                </div>
+              </div>
+            ) : (
+              <div className="px-2 py-3 text-slate-500 dark:text-[#8B949E] flex items-center gap-2">
+                <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                <span>No problems detected in current workspace.</span>
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -483,32 +404,32 @@ export function BottomPanel() {
 
 function Tab({
   name,
-  icon: Icon,
+  icon,
+  count,
   isActive,
-  badge,
-  onClick,
+  onClick
 }: {
   name: string;
-  icon: any;
+  icon?: React.ReactNode;
+  count?: number;
   isActive: boolean;
-  badge?: number;
   onClick: () => void;
 }) {
   return (
     <button
       onClick={onClick}
       className={cn(
-        'px-2.5 flex items-center gap-1.5 text-[11px] font-semibold tracking-wider transition-colors border-b-2 select-none whitespace-nowrap',
+        "px-4 text-[11px] font-bold tracking-wider transition-colors border-b-2 flex items-center cursor-pointer",
         isActive
-          ? 'border-purple-500 bg-white/5 text-white'
-          : 'border-transparent text-[#8B949E] hover:text-[#C9D1D9]'
+          ? "border-slate-900 dark:border-white bg-white dark:bg-[#141414] text-slate-900 dark:text-white font-semibold"
+          : "border-transparent text-slate-500 dark:text-[#8B949E] hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/50 dark:hover:bg-transparent"
       )}
     >
-      <Icon size={13} />
+      {icon}
       <span>{name}</span>
-      {badge !== undefined && (
-        <span className="ml-1 px-1.5 py-0.2 rounded-full text-[10px] bg-red-500/20 text-red-400 font-mono">
-          {badge}
+      {count !== undefined && count > 0 && (
+        <span className="ml-1.5 px-1.5 py-0.2 rounded-full bg-rose-500 text-white text-[10px] font-mono">
+          {count}
         </span>
       )}
     </button>

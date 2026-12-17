@@ -1,181 +1,76 @@
-import { AIModel, Agent } from '../../types/ai';
+import { AIModel } from '../../types/ai';
+import { VERIFIED_MODELS } from '../../data/verifiedModels';
+import { DASHBOARD_MODELS } from '../dashboard/dashboardModels';
 
-export const FLOAT_MODEL_ID = 'gemini-4-hydrogen';
-export const FLOAT_MODEL_NAME = 'Gemini 4 Hydrogen';
+const existingPredefinedIds = new Set([
+  ...DASHBOARD_MODELS.map(m => m.id)
+]);
 
-export const INITIAL_MODELS: AIModel[] = [
-  {
-    id: 'gemini-4-hydrogen',
-    providerId: 'google',
-    displayName: 'Gemini 4 Hydrogen',
-    family: 'gemini-4',
+const rawInitialModels: AIModel[] = [
+  ...DASHBOARD_MODELS,
+  ...VERIFIED_MODELS.filter(vm => !existingPredefinedIds.has(vm.id)).map(vm => ({
+    id: vm.id,
+    exactModelId: vm.exactModelId,
+    apiModelId: vm.exactModelId,
+    providerId: vm.providerId,
+    provider: vm.providerId === 'openai' ? 'OpenAI' : vm.providerId === 'google' ? 'Google Gemini' : 'FLOAT',
+    displayName: vm.displayName,
+    shortName: vm.displayName.replace('OpenAI ', ''),
+    family: vm.family,
+    tier: vm.deprecationStatus === 'preview' ? 'Preview' : undefined,
+    description: vm.description,
     capabilities: {
-      coding: true,
-      reasoning: true,
-      vision: true,
-      tools: true,
-      structuredOutput: true,
-      streaming: true,
+      coding: vm.capabilities.coding,
+      reasoning: vm.capabilities.reasoning,
+      vision: vm.capabilities.vision,
+      tools: vm.capabilities.tools,
+      structuredOutput: vm.capabilities.structuredOutput,
+      streaming: vm.capabilities.streaming,
+      longContext: vm.capabilities.longContext
     },
-    contextWindow: 2000000,
-    status: 'AVAILABLE',
-    speed: 'fast',
-  },
+    capabilitiesList: [
+      ...(vm.capabilities.coding ? ['Coding'] : []),
+      ...(vm.capabilities.reasoning ? ['Reasoning'] : []),
+      ...(vm.capabilities.tools ? ['Tool use'] : []),
+      ...(vm.capabilities.vision ? ['Vision'] : [])
+    ],
+    contextWindow: vm.contextWindow,
+    status: vm.availabilityStatus as any,
+    speed: vm.speed,
+    version: vm.snapshotVersion || vm.id,
+    availability: vm.availabilityStatus === 'AVAILABLE'
+      ? 'Available'
+      : vm.availabilityStatus === 'CONFIG_REQUIRED' ? 'Configuration required' : 'Access unverified',
+    pricing: {
+      inputCost: vm.pricing.inputCostPer1M,
+      outputCost: vm.pricing.outputCostPer1M,
+      currency: vm.pricing.currency,
+      effectiveDate: vm.pricing.effectiveDate
+    },
+    limits: {
+      maxOutputTokens: vm.maxOutputTokens
+    },
+    releaseDate: vm.releaseDate,
+    modalities: vm.modalities,
+    docUrl: vm.docUrl,
+    pricingUrl: vm.pricing.sourceUrl,
+    snapshotVersion: vm.snapshotVersion,
+    limitations: vm.limitations,
+    intendedUseCases: vm.intendedUseCases,
+    availabilityDetails: vm.availabilityDetails,
+    fallbackModel: vm.fallbackModel,
+    supportsStreaming: vm.capabilities.streaming,
+    supportsTools: vm.capabilities.tools,
+    supportsVision: vm.capabilities.vision,
+    supportsReasoning: vm.capabilities.reasoning
+  }))
 ];
 
-export const INITIAL_AGENTS: Agent[] = [
-  {
-    id: 'architect',
-    name: 'Codebase Architect',
-    description: 'Expert in system design, file layouts, state architecture, and high-level refactoring.',
-    icon: 'Bot',
-    systemInstructions:
-      'You are the Codebase Architect. Focus on modularity, pure types, decoupled components, and scalable architecture.',
-    defaultModel: 'gemini-4-hydrogen',
-    allowedModels: ['gemini-4-hydrogen'],
-    tools: ['read_file', 'write_file', 'delete_file', 'list_files', 'search_grep', 'run_command'],
-    permissions: {
-      readFiles: true,
-      searchCode: true,
-      createFiles: true,
-      modifyFiles: true,
-      renameFiles: true,
-      deleteFiles: true,
-      terminal: true,
-      webResearch: true,
-    },
-    mode: 'agent',
-  },
-  {
-    id: 'explorer',
-    name: 'Codebase Explorer',
-    description: 'Fast search and code reading specialist. Does not mutate files unless explicitly asked.',
-    icon: 'Compass',
-    systemInstructions:
-      'You are the Codebase Explorer. Rapidly locate symbols, trace data flow, and answer questions precisely using read-only tools.',
-    defaultModel: 'gemini-4-hydrogen',
-    allowedModels: ['gemini-4-hydrogen'],
-    tools: ['read_file', 'list_files', 'search_grep'],
-    permissions: {
-      readFiles: true,
-      searchCode: true,
-      createFiles: false,
-      modifyFiles: false,
-      renameFiles: false,
-      deleteFiles: false,
-      terminal: false,
-      webResearch: true,
-    },
-    mode: 'ask',
-  },
-  {
-    id: 'reviewer',
-    name: 'Bug & Security Reviewer',
-    description: 'Finds edge cases, security holes, type leaks, and runtime hazards.',
-    icon: 'Bug',
-    systemInstructions:
-      'You are the Bug & Security Reviewer. Thoroughly inspect code paths for crashes, injections, unhandled promises, and memory leaks.',
-    defaultModel: 'gemini-4-hydrogen',
-    allowedModels: ['gemini-4-hydrogen'],
-    tools: ['read_file', 'list_files', 'search_grep'],
-    permissions: {
-      readFiles: true,
-      searchCode: true,
-      createFiles: false,
-      modifyFiles: false,
-      renameFiles: false,
-      deleteFiles: false,
-      terminal: false,
-      webResearch: false,
-    },
-    mode: 'ask',
-  },
-  {
-    id: 'refactor',
-    name: 'Refactors & Upgrades',
-    description: 'Automated multi-file migration, dependency updates, and clean typing upgrades.',
-    icon: 'Code',
-    systemInstructions:
-      'You are Refactors & Upgrades. Systematically rewrite legacy patterns into modern, clean, strongly typed implementations across multiple files.',
-    defaultModel: 'gemini-4-hydrogen',
-    allowedModels: ['gemini-4-hydrogen'],
-    tools: ['read_file', 'write_file', 'delete_file', 'list_files', 'search_grep', 'run_command'],
-    permissions: {
-      readFiles: true,
-      searchCode: true,
-      createFiles: true,
-      modifyFiles: true,
-      renameFiles: true,
-      deleteFiles: true,
-      terminal: true,
-      webResearch: false,
-    },
-    mode: 'agent',
-  },
-  {
-    id: 'tester',
-    name: 'Test Coverage Engineer',
-    description: 'Writes exhaustive unit and integration test suites (Vitest, Playwright, Jest).',
-    icon: 'Map',
-    systemInstructions:
-      'You are the Test Coverage Engineer. Write thorough, isolated tests ensuring 100% assertion reliability.',
-    defaultModel: 'gemini-4-hydrogen',
-    allowedModels: ['gemini-4-hydrogen'],
-    tools: ['read_file', 'write_file', 'list_files', 'search_grep', 'run_command'],
-    permissions: {
-      readFiles: true,
-      searchCode: true,
-      createFiles: true,
-      modifyFiles: true,
-      renameFiles: false,
-      deleteFiles: false,
-      terminal: true,
-      webResearch: false,
-    },
-    mode: 'agent',
-  },
-  {
-    id: 'ui-builder',
-    name: 'UI & Design System',
-    description: 'Crafts sleek responsive interfaces with Tailwind, Lucide icons, and accessible patterns.',
-    icon: 'Layout',
-    systemInstructions:
-      'You are the UI & Design System Engineer. Produce refined, dark-mode optimized interfaces matching modern developer tool aesthetics.',
-    defaultModel: 'gemini-4-hydrogen',
-    allowedModels: ['gemini-4-hydrogen'],
-    tools: ['read_file', 'write_file', 'list_files', 'search_grep'],
-    permissions: {
-      readFiles: true,
-      searchCode: true,
-      createFiles: true,
-      modifyFiles: true,
-      renameFiles: false,
-      deleteFiles: false,
-      terminal: false,
-      webResearch: false,
-    },
-    mode: 'edit',
-  },
-  {
-    id: 'infra',
-    name: 'CLI & Infra Specialist',
-    description: 'Diagnoses Vite builds, Express servers, Node processes, and deployment configs.',
-    icon: 'Eye',
-    systemInstructions:
-      'You are the CLI & Infra Specialist. Troubleshoot dependencies, build scripts, bundlers, and deployment configurations cleanly.',
-    defaultModel: 'gemini-4-hydrogen',
-    allowedModels: ['gemini-4-hydrogen'],
-    tools: ['read_file', 'write_file', 'list_files', 'search_grep', 'run_command'],
-    permissions: {
-      readFiles: true,
-      searchCode: true,
-      createFiles: true,
-      modifyFiles: true,
-      renameFiles: false,
-      deleteFiles: false,
-      terminal: true,
-      webResearch: true,
-    },
-    mode: 'agent',
-  },
-];
+const seenInitialModelIds = new Set<string>();
+export const INITIAL_MODELS: AIModel[] = [
+  ...rawInitialModels.filter(m => ['gpt-6-astra', 'gpt-6.1-sol', 'gemini-3.8-flash'].includes(m.id))
+].filter(m => {
+  if (seenInitialModelIds.has(m.id)) return false;
+  seenInitialModelIds.add(m.id);
+  return true;
+});

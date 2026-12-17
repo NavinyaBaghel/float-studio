@@ -21,11 +21,25 @@
       ]
     },
     "allowImportingTsExtensions": true,
+    "strict": true,
     "noEmit": true
   },
+  "include": [
+    "src/**/*.ts",
+    "src/**/*.tsx",
+    "server.ts",
+    "vite.config.ts"
+  ],
   "exclude": [
     "node_modules",
     "dist",
-    "code-oss"
+    "tools",
+    "coverage",
+    "extensions",
+    "desktop",
+    "scripts",
+    "tmp",
+    "daemon",
+    "benchmarks"
   ]
 }

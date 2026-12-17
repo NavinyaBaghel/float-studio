@@ -1,100 +1,231 @@
 @import "tailwindcss";
 @plugin "@tailwindcss/typography";
 
-/* Better Comments Extension Decorations */
-.float-comment-alert {
-  color: #f87171 !important;
-  font-weight: 600;
-}
-.float-comment-query {
-  color: #60a5fa !important;
-}
-.float-comment-todo {
-  color: #fbbf24 !important;
-  font-weight: 600;
-}
-.float-comment-highlight {
-  color: #4ade80 !important;
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Base Theme & Color Scheme Synchronization */
+html.dark, html[data-theme="dark"] {
+  color-scheme: dark;
+  background-color: #0A0A0A;
+  color: #C9D1D9;
 }
 
-/* Bookmarks Extension Gutter Marker */
-.float-bookmark-glyph {
-  background-color: #3b82f6;
-  width: 8px !important;
-  height: 12px !important;
-  margin-left: 5px;
-  margin-top: 4px;
-  border-radius: 2px;
-  box-shadow: 0 0 6px rgba(59, 130, 246, 0.7);
+html.light, html[data-theme="light"] {
+  color-scheme: light;
+  background-color: #F8F8F7;
+  color: #0F172A;
 }
 
-/* GitLens Inline Blame Ghost Annotation */
-.float-gitlens-blame {
-  color: #6e7681 !important;
-  font-style: italic;
-  font-size: 11px;
-  padding-left: 24px;
-  opacity: 0.78;
+body {
+  background-color: inherit;
+  color: inherit;
+  margin: 0;
+  padding: 0;
 }
 
-@keyframes floatCubeSpin {
+/* FLOAT Motion & Animation Design Tokens (Synced with src/lib/animations.ts) */
+:root {
+  --float-duration-instant: 100ms;
+  --float-duration-fast: 150ms;
+  --float-duration-normal: 200ms;
+  --float-duration-moderate: 300ms;
+  --float-duration-slow: 500ms;
+  --float-duration-logo-hover: 600ms;
+  --float-duration-logo-spin: 600ms;
+  --float-duration-logo-rotate: 600ms;
+
+  --float-ease-smooth: cubic-bezier(0.4, 0, 0.2, 1);
+  --float-ease-settle: cubic-bezier(0.16, 1, 0.3, 1);
+  --float-ease-tilt: cubic-bezier(0.16, 1, 0.3, 1);
+  --float-ease-rotate: cubic-bezier(0.22, 1, 0.36, 1);
+  --float-ease-out-expo: cubic-bezier(0.19, 1, 0.22, 1);
+  --float-ease-in-out: cubic-bezier(0.42, 0, 0.58, 1);
+}
+
+/* FLOAT Logo Subtle 360-Degree Rotation Animation for Active & Hover State */
+@keyframes floatLogoRotate360 {
   0% {
-    transform: rotateX(-28deg) rotateY(35deg) translateY(0px);
+    transform: perspective(400px) rotate(0deg) scale(1);
+    filter: drop-shadow(0 0 0px rgba(0, 0, 0, 0));
   }
   50% {
-    transform: rotateX(-24deg) rotateY(215deg) translateY(-4px);
+    transform: perspective(400px) rotate(180deg) scale(1.05);
+    filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.25)) drop-shadow(0 2px 4px rgba(0, 0, 0, 0.15));
   }
   100% {
-    transform: rotateX(-28deg) rotateY(395deg) translateY(0px);
+    transform: perspective(400px) rotate(360deg) scale(1);
+    filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.12));
   }
 }
 
-.float-cube-spin {
-  animation: floatCubeSpin 14s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+/* FLOAT Logo Refined 3D Tilt & Floating Elevation */
+@keyframes floatLogoTiltElevate {
+  0% {
+    transform: perspective(400px) rotateX(0deg) rotateY(0deg) translateY(0) scale(1);
+    filter: drop-shadow(0 0 0px rgba(0, 0, 0, 0));
+  }
+  50% {
+    transform: perspective(400px) rotateX(-8deg) rotateY(12deg) translateY(-3px) scale(1.05);
+    filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.28)) drop-shadow(0 2px 4px rgba(0, 0, 0, 0.16));
+  }
+  100% {
+    transform: perspective(400px) rotateX(-5deg) rotateY(8deg) translateY(-2px) scale(1.04);
+    filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.22)) drop-shadow(0 1px 3px rgba(0, 0, 0, 0.12));
+  }
+}
+
+/* FLOAT Logo Monochrome Glass Sheen Sweep */
+@keyframes floatLogoSheen {
+  0% {
+    transform: translateX(-150%) skewX(-25deg);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.65;
+  }
+  80% {
+    opacity: 0.65;
+  }
+  100% {
+    transform: translateX(150%) skewX(-25deg);
+    opacity: 0;
+  }
+}
+
+/* Soft Monochromatic Elevation Aura */
+@keyframes floatLogoElevationAura {
+  0% {
+    opacity: 0;
+    transform: scale(0.85);
+  }
+  40% {
+    opacity: 0.45;
+    transform: scale(1.12);
+  }
+  100% {
+    opacity: 0.25;
+    transform: scale(1.06);
+  }
+}
+
+/* FLOAT Authentication Experience Ambient Motion */
+@keyframes floatAuthAmbientPulse {
+  0%, 100% {
+    opacity: 0.35;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.65;
+    transform: scale(1.04);
+  }
+}
+
+.float-auth-ambient-pulse {
+  animation: floatAuthAmbientPulse 7s ease-in-out infinite;
+}
+
+/* Subtle 360-degree rotation animation triggered on active state, hover, or focus */
+.float-logo-rotate-360,
+.float-logo-emblem-spin,
+.float-logo-active .float-logo-emblem,
+.float-logo-interactive.is-active .float-logo-emblem,
+.float-logo-interactive[data-active="true"] .float-logo-emblem,
+.float-logo-container:hover .float-logo-emblem,
+.float-logo-interactive:hover .float-logo-emblem,
+.group:hover .float-logo-interactive .float-logo-emblem,
+.group:hover .float-logo-emblem,
+.float-logo-emblem.is-active,
+.float-logo-emblem:active,
+.float-logo-tilt-elevate {
+  animation: floatLogoRotate360 var(--float-duration-logo-rotate) var(--float-ease-rotate) 1 forwards;
+  transform-origin: center center;
+  will-change: transform, filter;
+}
+
+.float-logo-sheen,
+.float-logo-active .float-logo-sheen-sweep,
+.float-logo-interactive.is-active .float-logo-sheen-sweep,
+.float-logo-interactive[data-active="true"] .float-logo-sheen-sweep,
+.float-logo-container:hover .float-logo-sheen-sweep,
+.float-logo-interactive:hover .float-logo-sheen-sweep,
+.group:hover .float-logo-interactive .float-logo-sheen-sweep,
+.group:hover .float-logo-sheen-sweep {
+  animation: floatLogoSheen var(--float-duration-logo-rotate) var(--float-ease-rotate) 1 forwards;
+  will-change: transform, opacity;
+}
+
+.float-logo-elevation-aura,
+.float-logo-active .float-logo-aura-sweep,
+.float-logo-interactive.is-active .float-logo-aura-sweep,
+.float-logo-interactive[data-active="true"] .float-logo-aura-sweep,
+.float-logo-container:hover .float-logo-aura-sweep,
+.float-logo-interactive:hover .float-logo-aura-sweep,
+.group:hover .float-logo-interactive .float-logo-aura-sweep,
+.group:hover .float-logo-aura-sweep,
+.float-logo-aura-pulse {
+  animation: floatLogoElevationAura var(--float-duration-logo-rotate) var(--float-ease-rotate) 1 forwards;
+  will-change: opacity, transform;
+}
+
+/* Marquee Animation for Developer Testimonials */
+@keyframes floatMarquee {
+  0% {
+    transform: translateX(0);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+@keyframes floatMarqueeReverse {
+  0% {
+    transform: translateX(-50%);
+  }
+  100% {
+    transform: translateX(0);
+  }
+}
+
+.float-marquee-track {
+  display: flex;
+  width: max-content;
+  animation: floatMarquee 38s linear infinite;
+  will-change: transform;
+}
+
+.float-marquee-track-reverse {
+  display: flex;
+  width: max-content;
+  animation: floatMarqueeReverse 42s linear infinite;
+  will-change: transform;
+}
+
+.float-marquee-paused {
+  animation-play-state: paused !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .float-cube-spin {
-    animation: none;
-    transform: rotateX(-28deg) rotateY(40deg);
+  .float-logo-tilt-elevate,
+  .float-logo-emblem-spin,
+  .float-logo-sheen,
+  .float-auth-ambient-pulse,
+  .float-marquee-track,
+  .float-marquee-track-reverse {
+    animation: none !important;
+    transform: none !important;
+    filter: none !important;
+  }
+  .float-logo-elevation-aura,
+  .float-logo-aura-pulse {
+    animation: none !important;
+    opacity: 0 !important;
   }
 }
 
-/* Accessible Skip Link & Focus Utility */
-.visually-hidden:where(:not(:focus-within, :active)) {
-  position: absolute !important;
-  clip-path: inset(50%) !important;
-  overflow: hidden !important;
-  width: 1px !important;
-  height: 1px !important;
-  margin: -1px !important;
-  padding: 0 !important;
-  border: 0 !important;
-  white-space: nowrap !important;
-}
-
-:where(a:any-link, button):focus-visible {
-  outline: 2px solid #a78bfa;
-  outline-offset: 2px;
-}
-
-/* Landing Subgrid Alignment with Preceding Cascade Fallback */
-.float-subgrid-card {
-  display: grid;
-  grid-template-rows: auto 1fr auto;
-}
-
-@supports (grid-template-rows: subgrid) {
-  .float-subgrid-card {
-    grid-template-rows: subgrid;
-    grid-row: span 3;
-  }
-}
-
-@media (forced-colors: active) {
-  .float-grid-surface {
-    border: 1px solid CanvasText !important;
-    background-color: Canvas !important;
-    color: CanvasText !important;
+@media (hover: none) {
+  .float-logo-elevation-aura,
+  .float-logo-aura-pulse,
+  .float-logo-sheen {
+    display: none !important;
   }
 }

@@ -27,17 +27,56 @@ export interface AIMessage {
   content: string;
   timestamp: number;
   changeSet?: ChangeSet;
-  events?: AgentEvent[];
   modelId?: string;
-  agentId?: string;
   latency?: number;
+  usage?: {
+    inputTokens: number;
+    outputTokens: number;
+    totalTokens?: number;
+    estimatedCostUsd?: number | null;
+  };
+  checkpointId?: string;
+  checkpoint?: FileNode[];
+  imageAttachments?: Array<{ id: string; name: string; mimeType: string; dataUrl: string }>;
+  status?: 'sending' | 'streaming' | 'completed' | 'error' | 'cancelled';
+  error?: string;
+  isSimulated?: boolean;
+  conversationId?: string;
+  changes?: Record<string, { status: 'pending' | 'accepted' | 'rejected'; before?: string | null }>;
+  cancelled?: boolean;
+  contextExplanation?: {
+    intent?: string;
+    includedCount?: number;
+    omittedCount?: number;
+    totalContextChars?: number;
+    includedItems?: Array<{ id: string; name: string; type: string; source: string; chars: number; priority: number }>;
+    excludedItems?: Array<{ name: string; reason: string }>;
+    appliedRules?: Array<{ id: string; name: string; scope: string; sourceFile?: string; priority?: number }>;
+  };
+}
+
+export interface EditorSelection {
+  fileId: string;
+  filePath: string;
+  text: string;
+  startLine: number;
+  endLine: number;
 }
 
 export interface AIContextItem {
   id: string;
-  type: 'file' | 'folder' | 'codebase' | 'git' | 'terminal' | 'problems' | 'docs' | 'web' | 'browser' | 'selection';
+  type: 'file' | 'selection' | 'terminal' | 'attachment' | 'search_match';
   name: string;
   content: string;
+  path?: string;
+  startLine?: number;
+  endLine?: number;
+  sizeBytes?: number;
+  mimeType?: string;
+  imageDataUrl?: string;
+  provenance?: 'explicit' | 'folder' | 'symbol' | 'codebase' | 'active_file' | 'selection' | 'terminal';
+  reason?: string;
+  isTruncated?: boolean;
 }
 
 export interface EditorSettings {
@@ -45,21 +84,9 @@ export interface EditorSettings {
   wordWrap: 'on' | 'off';
   minimap: boolean;
   tabSize: number;
-  theme: 'dark' | 'light';
-  cursorTabEnabled: boolean;
-  autoRunTerminalCommands?: boolean;
-}
-
-export interface DiagnosticItem {
-  id: string;
-  filePath: string;
-  line: number;
-  column: number;
-  endLine?: number;
-  endColumn?: number;
-  severity: 'error' | 'warning' | 'info';
-  message: string;
-  source?: string;
+  theme: 'dark' | 'light' | 'system';
+  language: string;
+  fontFamily?: string;
 }
 
 export interface TerminalEntry {
@@ -69,13 +96,14 @@ export interface TerminalEntry {
   timestamp: number;
 }
 
-export type AgentMode = 'ask' | 'edit' | 'agent';
-
 export interface ChangeSet {
   id: string;
   description: string;
-  status: 'pending' | 'approved' | 'rejected' | 'applied' | 'failed';
+  status: 'pending' | 'approved' | 'rejected' | 'applied' | 'partially_applied' | 'failed' | 'pending_review' | 'stale';
   changes: Change[];
+  proposalId?: string;
+  ownerId?: string;
+  projectId?: string;
 }
 
 export interface Change {
@@ -83,23 +111,16 @@ export interface Change {
   operation: 'create' | 'modify' | 'delete' | 'rename';
   originalContent?: string;
   proposedContent?: string;
+  patchedContent?: string;
+  originalHash?: string;
+  proposedHash?: string;
+  diffStats?: { additions: number; deletions: number };
+  hunks?: import('./proposal').DiffHunk[];
+  selectedHunkIds?: string[];
   status: 'pending' | 'approved' | 'rejected' | 'applied' | 'failed';
 }
 
-export interface AgentEvent {
-  type: 'task_started' | 'planning' | 'searching' | 'reading_file' | 'generating' | 'review_ready' | 'applying' | 'validation_started' | 'validation_completed' | 'completed' | 'failed';
-  message?: string;
-}
-
-declare global {
-  interface Window {
-    floatDesktop?: {
-      isDesktop: boolean;
-      platform: string;
-      openFolderDialog: () => Promise<string | null>;
-      getInfo: () => Promise<{ isDesktop: boolean; version: string; platform: string }>;
-    };
-  }
-}
-
 export * from './ai';
+export * from './evals';
+export * from './proposal';
+export * from './validation';

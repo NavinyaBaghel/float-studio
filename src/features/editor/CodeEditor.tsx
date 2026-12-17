@@ -1,715 +1,430 @@
-import React, { useRef, useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useRef, useState, useEffect } from 'react';
+import Editor, { loader } from '@monaco-editor/react';
 import { useIDEStore } from '../../store';
-import { useExtensionsStore } from '../../store/extensionsStore';
-import { useDebugStore } from '../../store/debugStore';
-import { requestCursorTabCompletion } from '../cursor/cursorTabService';
-import { InlineEditWidget, InlineEditSelection } from '../cursor/InlineEditWidget';
-import { PieceTreeBuffer } from './PieceTreeBuffer';
-import {
-  CompletionCandidate,
-  GitBlameLine,
-  computeLightweightDiagnostics,
-  extractColorLiterals,
-  getBetterCommentClass,
-  getIntelliSenseSuggestions,
-  isExtEnabled,
-} from './floatEditorExtensions';
-import { cn } from '../../lib/utils';
+import { useAIStore } from '../../store/aiStore';
+import { auth } from '../../lib/firebase';
+import { InlineAssistantModal } from './InlineAssistantModal';
 
 interface CodeEditorProps {
   fileId: string;
   fileName: string;
-  filePath?: string;
   content: string;
 }
 
-export function CodeEditor({ fileId, fileName, filePath, content }: CodeEditorProps) {
+export function CodeEditor({ fileId, fileName, content }: CodeEditorProps) {
   const {
     updateFileContent,
     markTabModified,
-    saveFileToDisk,
-    updateDiagnosticsForFile,
-    diagnostics,
-    targetJump,
-    jumpToLocation,
-    clearTargetJump,
     settings,
-    workspaceMode,
+    runActiveCode,
+    saveProject,
+    setActiveSelection,
+    setReviewChangeSet
   } = useIDEStore();
-  const { bookmarks, addBookmark, removeBookmark } = useExtensionsStore();
-  const { breakpoints, toggleBreakpoint, status: debugStatus, callFrames } = useDebugStore();
 
-  const resolvedPath = filePath || fileId || fileName;
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const gutterRef = useRef<HTMLDivElement>(null);
-  const overlayRef = useRef<HTMLDivElement>(null);
-  const tabAbortRef = useRef<AbortController | null>(null);
-  const lspAbortRef = useRef<AbortController | null>(null);
+  const { selectedModel, providers } = useAIStore();
+  const editorRef = useRef<any>(null);
+  const [monaco, setMonaco] = useState<any>(() => (loader as any)?.__getMonacoInstance?.() ?? null);
 
-  const pieceTreeRef = useRef<PieceTreeBuffer>(new PieceTreeBuffer(content));
-  const [cursorOffset, setCursorOffset] = useState(0);
-  const [inlineEdit, setInlineEdit] = useState<InlineEditSelection | null>(null);
-  const [ghostText, setGhostText] = useState('');
-  const [completions, setCompletions] = useState<CompletionCandidate[]>([]);
-  const [completionIdx, setCompletionIdx] = useState(0);
-  const [blameLines, setBlameLines] = useState<GitBlameLine[]>([]);
-  const [hoverInfo, setHoverInfo] = useState<{ line: number; display: string; documentation?: string } | null>(null);
-
-  // Sync external content updates into PieceTreeBuffer & run lightweight/TS LSP diagnostics
   useEffect(() => {
-    if (pieceTreeRef.current.getText() !== content) {
-      pieceTreeRef.current = new PieceTreeBuffer(content);
-    }
-    const localDiags = computeLightweightDiagnostics(resolvedPath, content);
-    updateDiagnosticsForFile(resolvedPath, localDiags);
+    let cancelable: ReturnType<typeof loader.init> | null = null;
+    let isMounted = true;
 
-    const isTsLike = /\.(ts|tsx|js|jsx|mts|cts)$/i.test(resolvedPath);
-    if (workspaceMode !== 'local' || !isTsLike) return;
-
-    const timer = setTimeout(async () => {
-      if (lspAbortRef.current) lspAbortRef.current.abort();
-      const ctrl = new AbortController();
-      lspAbortRef.current = ctrl;
+    if (!monaco) {
       try {
-        const res = await fetch('/api/lsp/diagnostics', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ path: resolvedPath, content }),
-          signal: ctrl.signal,
-        });
-        if (!res.ok || ctrl.signal.aborted) return;
-        const data = await res.json();
-        if (Array.isArray(data.diagnostics)) {
-          updateDiagnosticsForFile(resolvedPath, [...localDiags, ...data.diagnostics]);
+        cancelable = loader.init();
+        cancelable
+          .then((instance: any) => {
+            if (isMounted && instance) {
+              setMonaco(instance);
+            }
+          })
+          .catch((err: any) => {
+            if (
+              err?.type === 'cancelation' ||
+              err?.msg === 'operation is manually canceled' ||
+              /cancel/i.test(err?.message || err?.msg || '')
+            ) {
+              return;
+            }
+            console.error('Monaco initialization error:', err);
+          });
+      } catch (e: any) {
+        if (!e?.message?.includes('cancel')) {
+          console.error('Failed to initialize Monaco loader:', e);
         }
-      } catch {
-        // Keep lightweight diagnostics if aborted or offline
       }
-    }, 320);
-
-    return () => {
-      clearTimeout(timer);
-    };
-  }, [fileId, content, resolvedPath, workspaceMode, updateDiagnosticsForFile]);
-
-  // Handle cross-file go-to-definition / line jump requests
-  useEffect(() => {
-    if (!targetJump) return;
-    if (targetJump.fileId !== fileId && targetJump.fileId !== resolvedPath) return;
-    const offset = pieceTreeRef.current.getOffsetAt(targetJump.line, targetJump.column || 1);
-    setCursorOffset(offset);
-    setTimeout(() => {
-      const ta = textareaRef.current;
-      if (ta) {
-        ta.focus();
-        ta.selectionStart = offset;
-        ta.selectionEnd = offset;
-        const lh = Math.round((settings.fontSize || 14) * 1.55);
-        ta.scrollTop = Math.max(0, (targetJump.line - 4) * lh);
-        if (gutterRef.current) gutterRef.current.scrollTop = ta.scrollTop;
-        if (overlayRef.current) overlayRef.current.scrollTop = ta.scrollTop;
-      }
-      clearTargetJump();
-    }, 30);
-  }, [targetJump, fileId, resolvedPath, settings.fontSize, clearTargetJump]);
-
-  // Fetch GitLens blame in local mode
-  useEffect(() => {
-    if (workspaceMode !== 'local' || !isExtEnabled('eamodio.gitlens')) {
-      setBlameLines([]);
-      return;
     }
-    let cancelled = false;
-    fetch(`/api/git/blame?path=${encodeURIComponent(resolvedPath)}`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => {
-        if (!cancelled && d && Array.isArray(d.blame)) {
-          setBlameLines(d.blame);
-        }
-      })
-      .catch(() => {});
+
     return () => {
-      cancelled = true;
+      isMounted = false;
+      try {
+        cancelable?.cancel();
+      } catch {}
     };
-  }, [resolvedPath, workspaceMode]);
-
-  const lines = useMemo(() => content.split('\n'), [content]);
-
-  const cursorPos = useMemo(() => {
-    const before = content.slice(0, cursorOffset);
-    const parts = before.split('\n');
-    return {
-      lineNumber: parts.length,
-      column: (parts[parts.length - 1]?.length || 0) + 1,
-    };
-  }, [content, cursorOffset]);
+  }, []);
+  const [isInlineAssistantOpen, setIsInlineAssistantOpen] = useState(false);
+  const [inlinePosition, setInlinePosition] = useState<{ top: number; left: number } | null>(null);
+  const [inlineInstruction, setInlineInstruction] = useState<string>('');
+  const [inlineSelection, setInlineSelection] = useState<{
+    text: string;
+    startLine?: number;
+    endLine?: number;
+  }>({ text: '' });
 
   const getLanguage = (name: string) => {
+    if (name.endsWith('.py')) return 'python';
     if (name.endsWith('.ts') || name.endsWith('.tsx')) return 'typescript';
     if (name.endsWith('.js') || name.endsWith('.jsx')) return 'javascript';
     if (name.endsWith('.json')) return 'json';
     if (name.endsWith('.css')) return 'css';
     if (name.endsWith('.html')) return 'html';
-    if (name.endsWith('.md') || name.endsWith('.mdc')) return 'markdown';
-    if (name.endsWith('.py')) return 'python';
+    if (name.endsWith('.md')) return 'markdown';
     return 'plaintext';
   };
 
-  // Debounced Cursor Tab ghost-text completion
+  const currentLanguage = getLanguage(fileName);
+
+  // Register Ghost-Text Inline Completions Provider with Monaco
   useEffect(() => {
-    if (settings.cursorTabEnabled === false || cursorOffset === 0) {
-      setGhostText('');
-      return;
-    }
+    if (!monaco) return;
 
-    const prefix = content.slice(0, cursorOffset);
-    const suffix = content.slice(cursorOffset);
-    if (prefix.trim().length === 0) {
-      setGhostText('');
-      return;
-    }
+    let abortController: AbortController | null = null;
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 
-    const timer = setTimeout(async () => {
-      if (tabAbortRef.current) tabAbortRef.current.abort();
-      const ctrl = new AbortController();
-      tabAbortRef.current = ctrl;
+    const providerDisposable = monaco.languages.registerInlineCompletionsProvider(
+      currentLanguage,
+      {
+        provideInlineCompletions: async (model: any, position: any, context: any, token: any) => {
+          // If token was cancelled before starting, exit immediately
+          if (token.isCancellationRequested) {
+            return { items: [] };
+          }
 
-      const text = await requestCursorTabCompletion({
-        prefix,
-        suffix,
-        language: getLanguage(fileName),
-        filePath: resolvedPath,
-        signal: ctrl.signal,
-      });
+          // Check if provider is configured
+          const hasConfiguredProvider = Boolean(
+            providers.openai?.configured ||
+            providers.google?.configured ||
+            providers.anthropic?.configured ||
+            providers.ollama?.configured
+          );
 
-      if (!ctrl.signal.aborted) {
-        setGhostText(text);
+          if (!hasConfiguredProvider) {
+            return { items: [] };
+          }
+
+          // Abort previous in-flight request
+          if (abortController) {
+            abortController.abort();
+            abortController = null;
+          }
+          if (debounceTimer) {
+            clearTimeout(debounceTimer);
+            debounceTimer = null;
+          }
+
+          // Debounce completion call by 250ms
+          return new Promise((resolve) => {
+            debounceTimer = setTimeout(async () => {
+              if (token.isCancellationRequested) {
+                return resolve({ items: [] });
+              }
+
+              abortController = new AbortController();
+              const reqSignal = abortController.signal;
+
+              token.onCancellationRequested(() => {
+                if (abortController) {
+                  abortController.abort();
+                }
+                resolve({ items: [] });
+              });
+
+              try {
+                const fullText = model.getValue();
+                const offset = model.getOffsetAt(position);
+                const prefix = fullText.slice(0, offset);
+                const suffix = fullText.slice(offset);
+
+                // If on an empty line with no context, do not request
+                if (!prefix.trim()) {
+                  return resolve({ items: [] });
+                }
+
+                const authToken = auth.currentUser ? await auth.currentUser.getIdToken().catch(() => '') : '';
+
+                const response = await fetch('/api/ai/complete', {
+                  method: 'POST',
+                  headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${authToken}`
+                  },
+                  signal: reqSignal,
+                  body: JSON.stringify({
+                    prefix,
+                    suffix,
+                    fileName,
+                    language: currentLanguage,
+                    model: selectedModel || 'gpt-6.1-sol'
+                  })
+                });
+
+                if (!response.ok || token.isCancellationRequested) {
+                  return resolve({ items: [] });
+                }
+
+                const data = await response.json();
+                if (data.cancelled || !data.completion) {
+                  return resolve({ items: [] });
+                }
+
+                resolve({
+                  items: [
+                    {
+                      insertText: data.completion,
+                      range: new monaco.Range(
+                        position.lineNumber,
+                        position.column,
+                        position.lineNumber,
+                        position.column
+                      )
+                    }
+                  ]
+                });
+              } catch (err: any) {
+                // Ignore cancellations cleanly; show no fake completion on error
+                resolve({ items: [] });
+              }
+            }, 250);
+          });
+        },
+        disposeInlineCompletions: () => {
+          // Lifecycle cleanup
+        }
       }
-    }, 350);
+    );
 
     return () => {
-      clearTimeout(timer);
+      if (abortController) abortController.abort();
+      if (debounceTimer) clearTimeout(debounceTimer);
+      providerDisposable.dispose();
     };
-  }, [content, cursorOffset, settings.cursorTabEnabled, fileName, resolvedPath]);
+  }, [monaco, currentLanguage, fileName, selectedModel, providers]);
 
-  const syncScroll = () => {
-    const ta = textareaRef.current;
-    if (!ta) return;
-    if (gutterRef.current) gutterRef.current.scrollTop = ta.scrollTop;
-    if (overlayRef.current) {
-      overlayRef.current.scrollTop = ta.scrollTop;
-      overlayRef.current.scrollLeft = ta.scrollLeft;
-    }
-  };
-
-  const applyNewContent = useCallback(
-    (nextText: string, nextCursor?: number) => {
-      pieceTreeRef.current.replaceAll(nextText, true);
-      updateFileContent(fileId, nextText);
+  const handleEditorChange = (value: string | undefined) => {
+    if (value !== undefined) {
+      updateFileContent(fileId, value);
       markTabModified(fileId, true);
-      setGhostText('');
-      if (nextCursor !== undefined) {
-        setTimeout(() => {
-          if (textareaRef.current) {
-            textareaRef.current.selectionStart = nextCursor;
-            textareaRef.current.selectionEnd = nextCursor;
-            setCursorOffset(nextCursor);
-          }
-        }, 0);
-      }
-    },
-    [fileId, updateFileContent, markTabModified]
-  );
-
-  const acceptCompletion = (item: CompletionCandidate) => {
-    const start = cursorOffset - item.replaceLen;
-    const next = content.slice(0, start) + item.insertText + content.slice(cursorOffset);
-    setCompletions([]);
-    applyNewContent(next, start + item.insertText.length);
+    }
   };
 
-  const handleChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
-    const val = e.target.value;
-    const pos = e.target.selectionStart || 0;
-    pieceTreeRef.current.replaceAll(val, true);
-    updateFileContent(fileId, val);
-    markTabModified(fileId, true);
-    setCursorOffset(pos);
-    setGhostText('');
+  const handleEditorDidMount = (editor: any, monacoInstance: any) => {
+    editorRef.current = editor;
+    setMonaco(monacoInstance);
 
-    const lineBefore = val.slice(0, pos).split('\n').pop() || '';
-    const sug = getIntelliSenseSuggestions(lineBefore);
-    setCompletions(sug);
-    setCompletionIdx(0);
-  };
-
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    const ta = textareaRef.current;
-    if (!ta) return;
-
-    // Save (Cmd/Ctrl + S)
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
-      e.preventDefault();
+    // Add save command (Ctrl+S / Cmd+S)
+    editor.addCommand(monacoInstance.KeyMod.CtrlCmd | monacoInstance.KeyCode.KeyS, () => {
       markTabModified(fileId, false);
-      saveFileToDisk(fileId);
-      return;
-    }
+      saveProject();
+    });
 
-    // Inline Edit (Cmd/Ctrl + K)
-    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'k') {
-      e.preventDefault();
-      const selStart = ta.selectionStart || 0;
-      const selEnd = ta.selectionEnd || 0;
-      const startPos = pieceTreeRef.current.getPositionAt(selStart);
-      const endPos = pieceTreeRef.current.getPositionAt(selEnd);
-      const selected = content.slice(selStart, selEnd);
+    // Add run command (Ctrl+Enter / Cmd+Enter)
+    editor.addCommand(monacoInstance.KeyMod.CtrlCmd | monacoInstance.KeyCode.Enter, () => {
+      runActiveCode();
+    });
 
-      if (selected.trim().length > 0) {
-        setInlineEdit({
-          startLine: startPos.lineNumber,
-          startColumn: startPos.column,
-          endLine: endPos.lineNumber,
-          endColumn: endPos.column,
-          text: selected,
-        });
-      } else {
-        const lnText = pieceTreeRef.current.getLineContent(startPos.lineNumber);
-        setInlineEdit({
-          startLine: startPos.lineNumber,
-          startColumn: 1,
-          endLine: startPos.lineNumber,
-          endColumn: lnText.length + 1,
-          text: lnText,
-        });
-      }
-      return;
-    }
+    // Add Quick Open command (Ctrl+P / Cmd+P)
+    editor.addCommand(monacoInstance.KeyMod.CtrlCmd | monacoInstance.KeyCode.KeyP, () => {
+      document.dispatchEvent(new CustomEvent('open-command-palette'));
+    });
 
-    // Toggle Bookmark (Ctrl+Alt+K)
-    if ((e.ctrlKey || e.metaKey) && e.altKey && e.key.toLowerCase() === 'k') {
-      e.preventDefault();
-      const ln = cursorPos.lineNumber;
-      const exists = bookmarks.some(
-        (b) => (b.fileId === fileId || b.filePath === resolvedPath) && b.line === ln
-      );
-      if (exists) {
-        removeBookmark(fileId, ln);
-      } else {
-        addBookmark(fileId, resolvedPath, ln, (lines[ln - 1] || '').trim().slice(0, 32) || `Line ${ln}`);
-      }
-      return;
-    }
+    // Add Inline Assistant command (Ctrl+K / Cmd+K)
+    const openInlineAssistant = (instructionText?: string) => {
+      const selection = editor.getSelection();
+      const model = editor.getModel();
+      let text = '';
+      let startLine: number | undefined = undefined;
+      let endLine: number | undefined = undefined;
+      let posCoords: { top: number; left: number } | null = null;
 
-    // Toggle Breakpoint (F9)
-    if (e.key === 'F9') {
-      e.preventDefault();
-      toggleBreakpoint(resolvedPath, cursorPos.lineNumber);
-      return;
-    }
-
-    // LSP Go to Definition (F12)
-    if (e.key === 'F12' && workspaceMode === 'local') {
-      e.preventDefault();
-      fetch('/api/lsp/definition', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          path: resolvedPath,
-          line: cursorPos.lineNumber,
-          column: cursorPos.column,
-          content,
-        }),
-      })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((d) => {
-          if (d?.definition?.filePath) {
-            jumpToLocation(d.definition.filePath, d.definition.line || 1, d.definition.column || 1);
+      if (selection && model && !selection.isEmpty()) {
+        text = model.getValueInRange(selection);
+        startLine = selection.startLineNumber;
+        endLine = selection.endLineNumber;
+        const scrolledPos = editor.getScrolledVisiblePosition(selection.getEndPosition());
+        if (scrolledPos) {
+          const editorDom = editor.getDomNode();
+          const rect = editorDom?.getBoundingClientRect();
+          if (rect) {
+            posCoords = {
+              top: rect.top + scrolledPos.top + scrolledPos.height + 8,
+              left: Math.max(rect.left + 24, Math.min(rect.left + scrolledPos.left, rect.right - 580))
+            };
           }
-        })
-        .catch(() => {});
-      return;
-    }
-
-    // LSP Quick Info / Type Hover (F1)
-    if (e.key === 'F1' && workspaceMode === 'local') {
-      e.preventDefault();
-      fetch('/api/lsp/hover', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          path: resolvedPath,
-          line: cursorPos.lineNumber,
-          column: cursorPos.column,
-          content,
-        }),
-      })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((d) => {
-          if (d?.info?.display) {
-            setHoverInfo({
-              line: cursorPos.lineNumber,
-              display: d.info.display,
-              documentation: d.info.documentation,
-            });
-          } else {
-            setHoverInfo(null);
+        }
+      } else if (selection) {
+        const scrolledPos = editor.getScrolledVisiblePosition(selection.getPosition());
+        if (scrolledPos) {
+          const editorDom = editor.getDomNode();
+          const rect = editorDom?.getBoundingClientRect();
+          if (rect) {
+            posCoords = {
+              top: rect.top + scrolledPos.top + scrolledPos.height + 8,
+              left: Math.max(rect.left + 24, Math.min(rect.left + scrolledPos.left, rect.right - 580))
+            };
           }
-        })
-        .catch(() => {});
-      return;
-    }
-
-    // PieceTree Undo / Redo
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
-      e.preventDefault();
-      const restored = e.shiftKey ? pieceTreeRef.current.redo() : pieceTreeRef.current.undo();
-      if (restored !== null) {
-        updateFileContent(fileId, restored);
-        markTabModified(fileId, true);
+        }
       }
-      return;
-    }
 
-    // Autocomplete Popup Navigation
-    if (completions.length > 0) {
-      if (e.key === 'ArrowDown') {
-        e.preventDefault();
-        setCompletionIdx((i) => (i + 1) % completions.length);
-        return;
-      }
-      if (e.key === 'ArrowUp') {
-        e.preventDefault();
-        setCompletionIdx((i) => (i - 1 + completions.length) % completions.length);
-        return;
-      }
-      if (e.key === 'Enter' || e.key === 'Tab') {
-        e.preventDefault();
-        acceptCompletion(completions[completionIdx]);
-        return;
-      }
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        setCompletions([]);
-        return;
-      }
-    }
+      setInlineSelection({ text, startLine, endLine });
+      setInlinePosition(posCoords);
+      setInlineInstruction(instructionText || '');
+      setIsInlineAssistantOpen(true);
+    };
 
-    // Accept Cursor Tab Ghost Text
-    if (e.key === 'Tab' && ghostText) {
-      e.preventDefault();
-      const pos = ta.selectionStart || 0;
-      const next = content.slice(0, pos) + ghostText + content.slice(pos);
-      applyNewContent(next, pos + ghostText.length);
-      return;
-    }
+    editor.addCommand(monacoInstance.KeyMod.CtrlCmd | monacoInstance.KeyCode.KeyK, () => {
+      openInlineAssistant();
+    });
 
-    // Normal Tab indentation
-    if (e.key === 'Tab') {
-      e.preventDefault();
-      const indent = ' '.repeat(settings.tabSize || 2);
-      const pos = ta.selectionStart || 0;
-      const end = ta.selectionEnd || 0;
-      const next = content.slice(0, pos) + indent + content.slice(end);
-      applyNewContent(next, pos + indent.length);
-      return;
-    }
+    // Register Monaco Code Action Quick Fix: "✨ Fix with FLOAT AI"
+    const codeActionDisposable = monacoInstance.languages.registerCodeActionProvider(currentLanguage, {
+      provideCodeActions: (_model: any, _range: any, context: any) => {
+        const markers = context.markers || [];
+        if (markers.length === 0) return { actions: [], dispose: () => {} };
 
-    if (e.key === 'Escape' && ghostText) {
-      setGhostText('');
+        const actions = markers.map((marker: any) => ({
+          title: `✨ Fix with FLOAT AI: ${marker.message}`,
+          kind: 'quickfix',
+          isPreferred: true,
+          command: {
+            id: 'float.quickfix.marker',
+            title: 'Fix with FLOAT AI',
+            arguments: [marker]
+          }
+        }));
+
+        return {
+          actions,
+          dispose: () => {}
+        };
+      }
+    });
+
+    const cmdDisposable = monacoInstance.editor.registerCommand('float.quickfix.marker', (_accessor: any, marker: any) => {
+      if (marker) {
+        editor.setSelection({
+          startLineNumber: marker.startLineNumber,
+          startColumn: marker.startColumn,
+          endLineNumber: marker.endLineNumber,
+          endColumn: marker.endColumn
+        });
+        openInlineAssistant(`Fix error: ${marker.message}`);
+      }
+    });
+
+    // Add Composer command (Ctrl+I / Cmd+I)
+    editor.addCommand(monacoInstance.KeyMod.CtrlCmd | monacoInstance.KeyCode.KeyI, () => {
+      if (!useIDEStore.getState().rightSidebarOpen) {
+        useIDEStore.getState().toggleRightSidebar();
+      }
+      setTimeout(() => {
+        const aiInput = document.querySelector('textarea[placeholder*="Ask"]') as HTMLTextAreaElement;
+        aiInput?.focus();
+      }, 80);
+    });
+
+    const handleGlobalInlineAssistant = () => {
+      openInlineAssistant();
+    };
+    window.addEventListener('open-inline-assistant', handleGlobalInlineAssistant);
+
+    // Track active selection
+    editor.onDidChangeCursorSelection(() => {
+      const selection = editor.getSelection();
+      const model = editor.getModel();
+      if (selection && model && !selection.isEmpty()) {
+        const selectedText = model.getValueInRange(selection);
+        if (selectedText && selectedText.trim()) {
+          setActiveSelection({
+            fileId,
+            filePath: fileName,
+            text: selectedText,
+            startLine: selection.startLineNumber,
+            endLine: selection.endLineNumber
+          });
+          return;
+        }
+      }
+      const current = useIDEStore.getState().activeSelection;
+      if (current?.fileId === fileId) {
+        setActiveSelection(null);
+      }
+    });
+
+    // Recalculate editor coordinates whenever parent bounds change
+    if (typeof ResizeObserver !== 'undefined') {
+      const domNode = editor.getDomNode();
+      if (domNode?.parentElement) {
+        const resizeObserver = new ResizeObserver(() => {
+          editor.layout();
+        });
+        resizeObserver.observe(domNode.parentElement);
+      }
     }
   };
 
-  const handleAcceptInlineEdit = (replacement: string) => {
-    if (!inlineEdit) return;
-    const startOffset = pieceTreeRef.current.getOffsetAt(inlineEdit.startLine, inlineEdit.startColumn);
-    const endOffset = pieceTreeRef.current.getOffsetAt(inlineEdit.endLine, inlineEdit.endColumn);
-    const next = pieceTreeRef.current.applyEdit(startOffset, endOffset - startOffset, replacement);
-    updateFileContent(fileId, next);
-    markTabModified(fileId, true);
-    setInlineEdit(null);
-  };
-
-  const fileBookmarks = useMemo(
-    () => bookmarks.filter((b) => b.fileId === fileId || b.filePath === resolvedPath),
-    [bookmarks, fileId, resolvedPath]
-  );
-
-  const fileBreakpoints = useMemo(
-    () => breakpoints[resolvedPath.replace(/\\/g, '/')] || [],
-    [breakpoints, resolvedPath]
-  );
-
-  const pausedLine = useMemo(() => {
-    if (debugStatus !== 'paused' || callFrames.length === 0) return null;
-    const top = callFrames[0];
-    if (top.filePath === resolvedPath || resolvedPath.endsWith('/' + top.filePath) || top.filePath.endsWith('/' + resolvedPath)) {
-      return top.line;
-    }
-    return null;
-  }, [debugStatus, callFrames, resolvedPath]);
-
-  const activeBlame = useMemo(
-    () => blameLines.find((b) => b.line === cursorPos.lineNumber),
-    [blameLines, cursorPos.lineNumber]
-  );
-
-  const fontSize = settings.fontSize || 14;
-  const lineHeight = Math.round(fontSize * 1.55);
+  const isDark = typeof document !== 'undefined'
+    ? document.documentElement.classList.contains('dark')
+    : settings.theme !== 'light';
 
   return (
-    <div className="relative w-full h-full bg-[#0D1117] flex flex-col overflow-hidden">
-      {inlineEdit && (
-        <InlineEditWidget
-          fileName={fileName}
-          selection={inlineEdit}
-          fullContent={content}
-          onAccept={handleAcceptInlineEdit}
-          onReject={() => setInlineEdit(null)}
-        />
-      )}
+    <>
+      <Editor
+        height="100%"
+        language={currentLanguage}
+        theme={isDark ? 'vs-dark' : 'light'}
+        value={content}
+        onChange={handleEditorChange}
+        onMount={handleEditorDidMount}
+        options={{
+          automaticLayout: true,
+          fontSize: settings.fontSize,
+          wordWrap: settings.wordWrap,
+          minimap: { enabled: settings.minimap },
+          tabSize: settings.tabSize,
+          padding: { top: 16 },
+          fontFamily: settings.fontFamily || "'JetBrains Mono', 'Fira Code', Consolas, monospace",
+          formatOnPaste: true,
+          smoothScrolling: true,
+          inlineSuggest: {
+            enabled: true,
+            mode: 'subwordSmart'
+          }
+        }}
+        className="absolute inset-0"
+      />
 
-      {/* Piece-Tree Editor Main Area */}
-      <div className="flex-1 flex min-h-0 relative font-mono">
-        {/* Line Numbers + Breakpoint + Bookmark Gutter */}
-        <div
-          ref={gutterRef}
-          className="w-16 bg-[#0D1117] border-r border-[#30363D]/60 py-4 overflow-hidden select-none shrink-0 text-right pr-2 text-[#6E7681]"
-          style={{ fontSize: `${Math.max(11, fontSize - 2)}px`, lineHeight: `${lineHeight}px` }}
-        >
-          {lines.map((_, idx) => {
-            const ln = idx + 1;
-            const hasBookmark = fileBookmarks.some((b) => b.line === ln);
-            const hasBreakpoint = fileBreakpoints.includes(ln);
-            const isPaused = pausedLine === ln;
-            const isCurrent = ln === cursorPos.lineNumber;
-            return (
-              <div
-                key={ln}
-                className={cn(
-                  'flex items-center justify-end gap-1',
-                  isPaused ? 'bg-amber-500/20 text-amber-300 font-bold' : isCurrent && 'text-[#C9D1D9] font-semibold'
-                )}
-                style={{ height: `${lineHeight}px` }}
-              >
-                <button
-                  type="button"
-                  onClick={() => toggleBreakpoint(resolvedPath, ln)}
-                  title="Toggle Breakpoint (F9)"
-                  className="w-3.5 h-3.5 flex items-center justify-center rounded-full hover:bg-red-500/20"
-                >
-                  <span
-                    className={cn(
-                      'w-2 h-2 rounded-full',
-                      hasBreakpoint ? 'bg-red-500 shadow-[0_0_6px_rgba(239,68,68,0.8)]' : 'bg-transparent'
-                    )}
-                  />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (hasBookmark) removeBookmark(fileId, ln);
-                    else addBookmark(fileId, resolvedPath, ln, (lines[idx] || '').trim().slice(0, 32) || `Line ${ln}`);
-                  }}
-                  title="Toggle Bookmark (Ctrl+Alt+K)"
-                  className="flex items-center gap-1 cursor-pointer hover:text-white"
-                >
-                  <span
-                    className={cn(
-                      'w-1.5 h-2 rounded-[1px] shrink-0',
-                      hasBookmark ? 'bg-blue-500 shadow-[0_0_6px_rgba(59,130,246,0.8)]' : 'bg-transparent'
-                    )}
-                  />
-                  <span>{ln}</span>
-                </button>
-              </div>
-            );
-          })}
-        </div>
-
-        {/* Synchronized Overlay + Interactive Input Surface */}
-        <div className="flex-1 relative min-w-0 overflow-hidden">
-          {/* Visual Overlay: Better Comments, Color Swatches, GitLens Blame, Ghost Tab Completion */}
-          <div
-            ref={overlayRef}
-            aria-hidden="true"
-            className="absolute inset-0 py-4 px-4 overflow-hidden pointer-events-none whitespace-pre"
-            style={{
-              fontSize: `${fontSize}px`,
-              lineHeight: `${lineHeight}px`,
-              fontFamily: "'JetBrains Mono', 'Fira Code', Consolas, monospace",
-            }}
-          >
-            {lines.map((lnText, idx) => {
-              const ln = idx + 1;
-              const isCurrent = ln === cursorPos.lineNumber;
-              const isPaused = pausedLine === ln;
-              const commentCls = getBetterCommentClass(lnText);
-              const swatches = extractColorLiterals(lnText);
-              const lineDiag = diagnostics.find((d) => d.filePath === resolvedPath && d.line === ln);
-              const startIdx = lineDiag ? Math.max(0, Math.min(lineDiag.column - 1, lnText.length)) : 0;
-              const endIdx = lineDiag
-                ? Math.max(startIdx + 1, Math.min((lineDiag.endColumn || startIdx + 2) - 1, lnText.length))
-                : 0;
-
-              return (
-                <div
-                  key={ln}
-                  className={cn(
-                    'relative flex items-center',
-                    isPaused ? 'bg-amber-500/15 -mx-4 px-4' : isCurrent && 'bg-white/[0.03] -mx-4 px-4'
-                  )}
-                  style={{ height: `${lineHeight}px` }}
-                >
-                  <span className={cn(commentCls || 'text-[#C9D1D9]')}>
-                    {lineDiag && lnText.length > 0 ? (
-                      <>
-                        {lnText.slice(0, startIdx)}
-                        <span
-                          className={cn(
-                            'underline decoration-wavy underline-offset-4',
-                            lineDiag.severity === 'error' ? 'decoration-red-500' : 'decoration-amber-400'
-                          )}
-                        >
-                          {lnText.slice(startIdx, endIdx) || ' '}
-                        </span>
-                        {lnText.slice(endIdx)}
-                      </>
-                    ) : (
-                      lnText
-                    )}
-                    {isCurrent && ghostText && (
-                      <span className="text-[#6E7681] italic opacity-75">{ghostText.split('\n')[0]}</span>
-                    )}
-                  </span>
-
-                  {swatches.length > 0 && (
-                    <span className="inline-flex items-center gap-1 ml-2">
-                      {swatches.map((clr) => (
-                        <span
-                          key={clr}
-                          className="inline-block w-2.5 h-2.5 rounded-[2px] border border-white/40"
-                          style={{ backgroundColor: clr }}
-                        />
-                      ))}
-                    </span>
-                  )}
-
-                  {isCurrent && activeBlame && isExtEnabled('eamodio.gitlens') && (
-                    <span className="ml-6 text-[11px] text-[#6E7681] italic opacity-80">
-                      {activeBlame.author}, {activeBlame.relativeTime} · {activeBlame.summary}
-                    </span>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-
-          {/* Transparent Editable Textarea bound to PieceTreeBuffer */}
-          <textarea
-            ref={textareaRef}
-            value={content}
-            onChange={handleChange}
-            onKeyDown={handleKeyDown}
-            onScroll={syncScroll}
-            onClick={(e) => {
-              const offset = (e.target as HTMLTextAreaElement).selectionStart || 0;
-              setCursorOffset(offset);
-              setHoverInfo(null);
-              if ((e.ctrlKey || e.metaKey) && workspaceMode === 'local') {
-                const pos = pieceTreeRef.current.getPositionAt(offset);
-                fetch('/api/lsp/definition', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ path: resolvedPath, line: pos.lineNumber, column: pos.column, content }),
-                })
-                  .then((r) => (r.ok ? r.json() : null))
-                  .then((d) => {
-                    if (d?.definition?.filePath) {
-                      jumpToLocation(d.definition.filePath, d.definition.line || 1, d.definition.column || 1);
-                    }
-                  })
-                  .catch(() => {});
-              }
-            }}
-            onKeyUp={(e) => setCursorOffset((e.target as HTMLTextAreaElement).selectionStart || 0)}
-            spellCheck={false}
-            autoCapitalize="off"
-            autoComplete="off"
-            autoCorrect="off"
-            wrap={settings.wordWrap === 'on' ? 'soft' : 'off'}
-            className="absolute inset-0 w-full h-full py-4 px-4 bg-transparent text-transparent caret-purple-400 resize-none outline-none overflow-auto whitespace-pre selection:bg-purple-500/30"
-            style={{
-              fontSize: `${fontSize}px`,
-              lineHeight: `${lineHeight}px`,
-              fontFamily: "'JetBrains Mono', 'Fira Code', Consolas, monospace",
-            }}
-          />
-
-          {/* TypeScript LSP Quick Info Tooltip (F1) */}
-          {hoverInfo && (
-            <div className="absolute left-6 top-6 z-30 max-w-lg bg-[#090D11] border border-purple-500/40 rounded-lg shadow-2xl p-3 text-xs font-mono">
-              <div className="flex items-center justify-between gap-4 text-[10px] text-[#8B949E] mb-1">
-                <span>TypeScript Quick Info (Line {hoverInfo.line})</span>
-                <button
-                  type="button"
-                  onClick={() => setHoverInfo(null)}
-                  className="text-[#8B949E] hover:text-white"
-                >
-                  ESC
-                </button>
-              </div>
-              <pre className="text-purple-200 whitespace-pre-wrap">{hoverInfo.display}</pre>
-              {hoverInfo.documentation && (
-                <p className="text-[#8B949E] font-sans mt-1.5 leading-snug">{hoverInfo.documentation}</p>
-              )}
-            </div>
-          )}
-
-          {/* IntelliSense Popup (Path / npm / Tailwind) */}
-          {completions.length > 0 && (
-            <div className="absolute left-6 bottom-6 z-30 w-80 max-h-56 overflow-y-auto bg-[#090D11] border border-[#30363D] rounded-xl shadow-2xl p-1 text-xs">
-              <div className="px-2 py-1 text-[10px] uppercase tracking-wider text-[#8B949E] border-b border-[#30363D]/60 mb-1">
-                IntelliSense Suggestions (Tab/Enter)
-              </div>
-              {completions.map((item, i) => (
-                <div
-                  key={`${item.kind}-${item.label}`}
-                  onMouseDown={(ev) => {
-                    ev.preventDefault();
-                    acceptCompletion(item);
-                  }}
-                  className={cn(
-                    'px-2.5 py-1.5 rounded-md cursor-pointer flex items-center justify-between gap-2',
-                    i === completionIdx ? 'bg-purple-600 text-white' : 'text-[#C9D1D9] hover:bg-white/5'
-                  )}
-                >
-                  <span className="font-mono truncate">{item.label}</span>
-                  <span className={cn('text-[10px] truncate', i === completionIdx ? 'text-white/80' : 'text-[#8B949E]')}>
-                    {item.detail}
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Piece-Tree Status Strip */}
-      <div className="h-5 px-3 bg-[#010409] border-t border-[#30363D]/60 flex items-center justify-between text-[10px] font-mono text-[#8B949E] select-none shrink-0 gap-3">
-        <div className="flex items-center gap-3 shrink-0">
-          <span>Float PieceTree Engine (Code-OSS Buffer)</span>
-          <span>Ln {cursorPos.lineNumber}, Col {cursorPos.column}</span>
-        </div>
-        <div className="flex items-center gap-3 truncate">
-          {diagnostics.find((d) => d.filePath === resolvedPath && d.line === cursorPos.lineNumber) && (
-            <span className="text-red-400 truncate max-w-md">
-              {diagnostics.find((d) => d.filePath === resolvedPath && d.line === cursorPos.lineNumber)?.message}
-            </span>
-          )}
-          {ghostText && <span className="text-purple-400 shrink-0">Tab to accept completion</span>}
-          <span className="shrink-0">Ctrl+K Edit · F1 Type · F12 Def · F9 Breakpoint</span>
-        </div>
-      </div>
-    </div>
+      {/* Monaco Inline Assistant (Ctrl+K) */}
+      <InlineAssistantModal
+        isOpen={isInlineAssistantOpen}
+        onClose={() => setIsInlineAssistantOpen(false)}
+        fileName={fileName}
+        filePath={fileName}
+        language={currentLanguage}
+        fullCode={content}
+        selectedCode={inlineSelection.text}
+        startLine={inlineSelection.startLine}
+        endLine={inlineSelection.endLine}
+        editorPosition={inlinePosition}
+        initialInstruction={inlineInstruction}
+        onProposalCreated={(changeSet) => {
+          setReviewChangeSet(changeSet);
+        }}
+        onApplyDirectly={(newContent) => {
+          updateFileContent(fileId, newContent);
+          markTabModified(fileId, true);
+        }}
+      />
+    </>
   );
 }

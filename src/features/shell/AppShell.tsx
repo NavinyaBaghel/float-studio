@@ -1,267 +1,125 @@
-import React, { useEffect, useState, useRef } from 'react';
-import { useIDEStore } from '../../store';
-import { TitleBar } from './TitleBar';
+import React, { useEffect, useState } from 'react';
+import { doc, getDoc } from 'firebase/firestore';
+import { db } from '../../lib/firebase';
+import { loadProjectFileTree } from '../../services/projectCloudRepository';
+import { useIDEStore, applyThemeToDocument } from '../../store';
 import { ActivityBar } from './ActivityBar';
+import { Header } from './Header';
 import { FileExplorer } from '../explorer/FileExplorer';
 import { EditorArea } from '../editor/EditorArea';
 import { AIPanel } from '../ai/AIPanel';
 import { BottomPanel } from '../terminal/BottomPanel';
 import { SearchPanel } from '../search/SearchPanel';
+import { GitPanel } from '../git/GitPanel';
 import { CommandPalette } from '../command-palette/CommandPalette';
 import { SettingsModal } from '../settings/SettingsModal';
-import { AgentManagerModal } from '../ai/AgentManagerModal';
-import { EvalsWorkspace } from '../evals/EvalsWorkspace';
-import { AgentsWorkspace } from '../agents/AgentsWorkspace';
-import { ComposerModal } from '../composer/ComposerModal';
-import { useComposerStore } from '../../store/composerStore';
-import { GitPanel } from '../git/GitPanel';
-import { DebugPanel } from '../debug/DebugPanel';
-import { ExtensionsPanel } from '../extensions/ExtensionsPanel';
-import { WhiteboardModal } from '../extensions/tools/WhiteboardModal';
-import { MarkdownPreviewModal } from '../extensions/tools/MarkdownPreviewModal';
-import { CsvViewerModal } from '../extensions/tools/CsvViewerModal';
-import { McpServerManagerModal } from '../mcp/McpServerManagerModal';
-import { BugBotModal } from '../git/BugBotModal';
-import { StatusBar } from './StatusBar';
+
 
 export function AppShell() {
-  const {
-    saveProject,
-    files,
-    workspaceMode,
-    refreshWorkspaceTree,
+  const { saveProject, files,
     activeWorkspace,
     leftSidebarOpen,
     activeSidebarView,
     rightSidebarOpen,
     bottomPanelOpen,
-    settings,
-    settingsOpen,
-    setSettingsOpen,
+    settings
   } = useIDEStore();
 
-  const [agentManagerOpen, setAgentManagerOpen] = useState(false);
-  const [mcpOpen, setMcpOpen] = useState(false);
-  const [bugbotOpen, setBugbotOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const { setProject } = useIDEStore();
 
-  // Resizable panel dimensions (responsive so center editor never gets squeezed)
-  const [leftWidth, setLeftWidth] = useState(236);
-  const [rightWidth, setRightWidth] = useState(330);
-  const [bottomHeight, setBottomHeight] = useState(210);
-  const [viewportWidth, setViewportWidth] = useState(() =>
-    typeof window !== 'undefined' ? window.innerWidth : 1440
-  );
-  const dragRef = useRef<'left' | 'right' | 'bottom' | null>(null);
 
   useEffect(() => {
-    const onResize = () => setViewportWidth(window.innerWidth);
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
-  }, []);
-
-  const availableWidth = Math.max(600, viewportWidth - 48);
-  const minCenterWidth = 380;
-  let effectiveLeftWidth = leftSidebarOpen ? leftWidth : 0;
-  let effectiveRightWidth = rightSidebarOpen ? rightWidth : 0;
-  const maxCombinedSidebars = Math.max(360, availableWidth - minCenterWidth);
-  if (effectiveLeftWidth + effectiveRightWidth > maxCombinedSidebars) {
-    if (leftSidebarOpen && rightSidebarOpen) {
-      effectiveLeftWidth = Math.max(180, Math.min(leftWidth, Math.floor(maxCombinedSidebars * 0.42)));
-      effectiveRightWidth = Math.max(240, maxCombinedSidebars - effectiveLeftWidth);
-    } else if (leftSidebarOpen) {
-      effectiveLeftWidth = Math.min(leftWidth, maxCombinedSidebars);
-    } else if (rightSidebarOpen) {
-      effectiveRightWidth = Math.min(rightWidth, maxCombinedSidebars);
-    }
-  }
-
-  useEffect(() => {
-    const onMouseMove = (e: MouseEvent) => {
-      if (!dragRef.current) return;
-      if (dragRef.current === 'left') {
-        const next = Math.min(460, Math.max(180, e.clientX - 48));
-        setLeftWidth(next);
-      } else if (dragRef.current === 'right') {
-        const next = Math.min(580, Math.max(280, window.innerWidth - e.clientX));
-        setRightWidth(next);
-      } else if (dragRef.current === 'bottom') {
-        const next = Math.min(480, Math.max(130, window.innerHeight - e.clientY - 24));
-        setBottomHeight(next);
+    let loadSequence = 0;
+    const handleLocationOrLoad = () => {
+      const requestSequence = ++loadSequence;
+      const path = window.location.pathname;
+      if (path.startsWith('/chat/')) {
+        const id = path.replace('/chat/', '').trim();
+        const workspaceState = useIDEStore.getState();
+        if (id && !(workspaceState.projectId === id && workspaceState.projectLoadedFromCloud)) {
+          getDoc(doc(db, 'projects', id))
+            .then(async snap => {
+              if (requestSequence !== loadSequence) return;
+              if (snap.exists()) {
+                const data = snap.data();
+                const parsedFiles = await loadProjectFileTree(db, id, data);
+                if (requestSequence === loadSequence) setProject(data.name || 'Untitled Project', parsedFiles, id, 'cloud');
+              }
+            })
+            .catch(err => {
+              console.error('Failed to load project from cloud:', err);
+            });
+        }
       }
     };
-    const onMouseUp = () => {
-      if (dragRef.current) {
-        dragRef.current = null;
-        document.body.style.cursor = '';
-        document.body.style.userSelect = '';
-      }
-    };
-    window.addEventListener('mousemove', onMouseMove);
-    window.addEventListener('mouseup', onMouseUp);
+
+    handleLocationOrLoad();
+    window.addEventListener('popstate', handleLocationOrLoad);
     return () => {
-      window.removeEventListener('mousemove', onMouseMove);
-      window.removeEventListener('mouseup', onMouseUp);
+      loadSequence += 1;
+      window.removeEventListener('popstate', handleLocationOrLoad);
     };
-  }, []);
-
-  const startResize = (target: 'left' | 'right' | 'bottom') => {
-    dragRef.current = target;
-    document.body.style.cursor = target === 'bottom' ? 'row-resize' : 'col-resize';
-    document.body.style.userSelect = 'none';
-  };
+  }, [setProject]);
 
   useEffect(() => {
-    document.documentElement.classList.toggle('dark', settings.theme === 'dark');
+    applyThemeToDocument(settings.theme);
   }, [settings.theme]);
 
-  // Live filesystem sync over WebSocket when in local disk workspace mode
-  useEffect(() => {
-    if (workspaceMode !== 'local') return;
-    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const ws = new WebSocket(`${protocol}//${window.location.host}/ws/events`);
-    ws.onmessage = (ev) => {
-      try {
-        const msg = JSON.parse(ev.data);
-        if (msg.type === 'fs_batch') {
-          refreshWorkspaceTree();
-        }
-      } catch {
-        // Ignore malformed event
-      }
-    };
-    return () => {
-      ws.close();
-    };
-  }, [workspaceMode, refreshWorkspaceTree]);
-
+  // Expose function to open settings globally for now
   useEffect(() => {
     const handleOpenSettings = () => setSettingsOpen(true);
-    const handleOpenAgentManager = () => setAgentManagerOpen(true);
-    const handleOpenMcp = () => setMcpOpen(true);
-    const handleOpenBugbot = () => setBugbotOpen(true);
-
     document.addEventListener('open-settings', handleOpenSettings);
-    document.addEventListener('open-agent-manager', handleOpenAgentManager);
-    document.addEventListener('open-mcp-manager', handleOpenMcp);
-    document.addEventListener('open-bugbot', handleOpenBugbot);
 
-    // Global Cursor Shortcuts: Cmd/Ctrl+I (Composer), Cmd/Ctrl+L (AI Chat), Cmd/Ctrl+Shift+X (Extensions), Ctrl+` (Terminal)
-    const handleGlobalShortcuts = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'i') {
-        e.preventDefault();
-        useComposerStore.getState().toggleComposer();
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'l') {
-        e.preventDefault();
-        useIDEStore.getState().toggleRightSidebar();
-      } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'x') {
-        e.preventDefault();
-        const store = useIDEStore.getState();
-        if (store.leftSidebarOpen && store.activeSidebarView === 'extensions') {
-          store.toggleLeftSidebar();
-        } else {
-          store.setActiveSidebarView('extensions');
-        }
-      } else if ((e.ctrlKey || e.metaKey) && e.key === '`') {
-        e.preventDefault();
-        useIDEStore.getState().toggleBottomPanel();
-      }
-    };
-    window.addEventListener('keydown', handleGlobalShortcuts);
-
+    // Auto save logic
     const saveTimeout = setTimeout(() => {
       saveProject();
     }, 2000);
 
     return () => {
       document.removeEventListener('open-settings', handleOpenSettings);
-      document.removeEventListener('open-agent-manager', handleOpenAgentManager);
-      document.removeEventListener('open-mcp-manager', handleOpenMcp);
-      document.removeEventListener('open-bugbot', handleOpenBugbot);
-      window.removeEventListener('keydown', handleGlobalShortcuts);
       clearTimeout(saveTimeout);
     };
-  }, [files, saveProject, setSettingsOpen]);
+  }, [files]); // Re-run effect when files change to debounce save
 
   return (
-    <div className="h-screen w-screen overflow-hidden bg-[#010409] text-[#C9D1D9] flex flex-col font-sans selection:bg-[#7C3AED]/30">
-      <TitleBar />
+    <div className="h-screen w-full max-w-full overflow-hidden bg-slate-100 dark:bg-[#000000] text-slate-800 dark:text-[#C9D1D9] flex flex-col font-sans selection:bg-slate-300 dark:selection:bg-white/20 relative">
+      <Header />
 
-      <div className="flex-1 flex min-h-0 min-w-0">
+      <div className="flex-1 flex min-w-0 h-[calc(100vh-2.5rem)] overflow-hidden relative">
         <ActivityBar />
 
-        <div className="flex-1 flex min-w-0 min-h-0">
-          {leftSidebarOpen && (
-            <>
-              <div
-                style={{ width: effectiveLeftWidth }}
-                className="bg-[#010409] border-r border-[#30363D] shrink-0 flex flex-col min-w-0"
-              >
-                {activeSidebarView === 'explorer' && <FileExplorer />}
-                {activeSidebarView === 'search' && <SearchPanel />}
-                {activeSidebarView === 'git' && <GitPanel />}
-                {activeSidebarView === 'debug' && <DebugPanel />}
-                {activeSidebarView === 'extensions' && <ExtensionsPanel />}
-              </div>
-              <div
-                onMouseDown={() => startResize('left')}
-                className="w-1 cursor-col-resize hover:bg-purple-500/60 transition-colors shrink-0 z-20"
-                title="Drag to resize sidebar"
-              />
-            </>
-          )}
+        <div className="flex-1 flex min-w-0 h-full overflow-hidden relative">
 
-          <div className="flex-1 flex flex-col min-w-0 min-h-0">
-            <div className="flex-1 min-h-0 relative">
-              {activeWorkspace === 'code' && <EditorArea />}
-              {activeWorkspace === 'evals' && <EvalsWorkspace />}
-              {activeWorkspace === 'agents' && <AgentsWorkspace />}
-            </div>
+        {leftSidebarOpen && (
+          <div className="w-64 h-full min-h-0 bg-white dark:bg-[#0A0A0A] border-r border-slate-200 dark:border-[#2A2A2A] shrink-0 flex flex-col relative overflow-hidden">
+            {activeSidebarView === 'explorer' ? <FileExplorer /> : activeSidebarView === 'search' ? <SearchPanel /> : <GitPanel />}
+          </div>
+        )}
 
-            {bottomPanelOpen && (
-              <>
-                <div
-                  onMouseDown={() => startResize('bottom')}
-                  className="h-1 cursor-row-resize hover:bg-purple-500/60 transition-colors shrink-0 z-20"
-                  title="Drag to resize terminal"
-                />
-                <div
-                  style={{ height: bottomHeight }}
-                  className="border-t border-[#30363D] bg-[#010409] shrink-0"
-                >
-                  <BottomPanel />
-                </div>
-              </>
-            )}
+        <div className="flex-1 flex flex-col min-w-0 h-full min-h-0 overflow-hidden relative">
+          <div className="flex-1 min-h-0 relative h-full w-full overflow-hidden">
+            {activeWorkspace === 'code' && <EditorArea />}
           </div>
 
-          {rightSidebarOpen && (
-            <>
-              <div
-                onMouseDown={() => startResize('right')}
-                className="w-1 cursor-col-resize hover:bg-purple-500/60 transition-colors shrink-0 z-20"
-                title="Drag to resize AI sidebar"
-              />
-              <div
-                style={{ width: effectiveRightWidth }}
-                className="border-l border-[#30363D] bg-[#010409] shrink-0 flex flex-col min-w-0"
-              >
-                <AIPanel />
-              </div>
-            </>
+          {bottomPanelOpen && (
+            <div className="h-48 border-t border-slate-200 dark:border-[#2A2A2A] bg-white dark:bg-[#080808] shrink-0 relative overflow-hidden">
+              <BottomPanel />
+            </div>
           )}
+        </div>
+
+        {rightSidebarOpen && (
+          <div className="w-80 lg:w-96 max-w-[45vw] h-full min-h-0 border-l border-slate-200 dark:border-[#2A2A2A] bg-white dark:bg-[#0A0A0A] shrink-0 flex flex-col relative overflow-hidden">
+            <AIPanel />
+          </div>
+        )}
+
         </div>
       </div>
 
-      <StatusBar />
-      <ComposerModal />
-      <WhiteboardModal />
-      <MarkdownPreviewModal />
-      <CsvViewerModal />
       <CommandPalette />
       {settingsOpen && <SettingsModal onClose={() => setSettingsOpen(false)} />}
-      {agentManagerOpen && <AgentManagerModal onClose={() => setAgentManagerOpen(false)} />}
-      {mcpOpen && <McpServerManagerModal onClose={() => setMcpOpen(false)} />}
-      {bugbotOpen && <BugBotModal onClose={() => setBugbotOpen(false)} />}
     </div>
   );
 }
