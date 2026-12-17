@@ -21,6 +21,33 @@ import {
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
 /**
+ * Build a minimal environment for the OS sandbox launcher.
+ * Host credentials and arbitrary user environment variables are never inherited.
+ */
+export function createSandboxLauncherEnvironment(explicitEnv: Record<string, string>): Record<string, string> {
+	const base: Record<string, string> = {};
+	if (process.platform === 'win32') {
+		const systemRoot = process.env.SystemRoot || process.env.SYSTEMROOT || 'C:\\Windows';
+		const system32 = resolve(systemRoot, 'System32');
+		base.SYSTEMROOT = systemRoot;
+		base.WINDIR = systemRoot;
+		base.PATH = system32;
+		base.COMSPEC = resolve(system32, 'cmd.exe');
+		const temp = explicitEnv.FLOAT_TEMP_DIR;
+		if (temp) {
+			base.TEMP = temp;
+			base.TMP = temp;
+		}
+	} else {
+		base.PATH = '/usr/bin:/bin:/usr/sbin:/sbin';
+		const temp = explicitEnv.FLOAT_TEMP_DIR;
+		if (temp) base.TMPDIR = temp;
+	}
+	return { ...base, ...explicitEnv };
+}
+
+
+/**
  * Base launcher class with common functionality.
  */
 export abstract class BaseSandboxLauncher implements ISandboxLauncher {
@@ -45,7 +72,7 @@ export abstract class BaseSandboxLauncher implements ISandboxLauncher {
 		try {
 			const child = spawn(command, args, {
 				...options,
-				env: { ...process.env, ...env },
+				env: createSandboxLauncherEnvironment(env),
 				stdio: ['ignore', 'pipe', 'pipe', 'ipc']
 			});
 
@@ -236,9 +263,10 @@ export class LinuxSystemdBwrapLauncher extends BaseSandboxLauncher {
 		// Build bwrap arguments
 		const bwrapArgs = [
 			'--unshare-all',
-			'--share-net',
+			
 			'--die-with-parent',
 			'--new-session',
+			'--clearenv',
 			'--proc', '/proc',
 			'--dev', '/dev',
 			'--ro-bind', '/usr', '/usr',
@@ -473,7 +501,7 @@ ${config.scope.paths?.filter(p => p !== 'workspace:*').map(p => `(allow file-wri
  * Windows launcher using Job Objects + AppContainer.
  */
 export class WindowsJobObjectAppContainerLauncher extends BaseSandboxLauncher {
-	readonly kind = SandboxedExtensionHostKind.WindowsJobObjectAppContainer;
+	readonly kind: SandboxedExtensionHostKind = SandboxedExtensionHostKind.WindowsJobObjectAppContainer;
 
 	async checkSupport(): Promise<{ supported: boolean; reason?: string }> {
 		// Check Windows version
@@ -490,7 +518,16 @@ export class WindowsJobObjectAppContainerLauncher extends BaseSandboxLauncher {
 			return { supported: false, reason: 'Cannot determine Windows version' };
 		}
 
-		// AppContainer support check would require native module
+		// Tier 3 must fail closed unless the native AppContainer launcher is installed.
+		const launcherPath = resolve(__dirname, '..', 'native', 'win32-launcher.exe');
+		try {
+			const stat = await fs.stat(launcherPath);
+			if (!stat.isFile() || stat.size < 1024) {
+				return { supported: false, reason: 'Native AppContainer launcher is missing or invalid' };
+			}
+		} catch {
+			return { supported: false, reason: 'Native AppContainer launcher is not installed; Windows Tier 3 is unavailable' };
+		}
 		return { supported: true };
 	}
 
@@ -534,14 +571,24 @@ export class WindowsJobObjectAppContainerLauncher extends BaseSandboxLauncher {
 /**
  * Windows launcher using Job Object only (no AppContainer).
  */
-export class WindowsJobObjectLauncher extends WindowsJobObjectAppContainerLauncher {
-	readonly kind = SandboxedExtensionHostKind.WindowsJobObject;
+export class WindowsJobObjectLauncher extends BaseSandboxLauncher {
+	readonly kind: SandboxedExtensionHostKind = SandboxedExtensionHostKind.WindowsJobObject;
 
 	async checkSupport(): Promise<{ supported: boolean; reason?: string }> {
-		return super.checkSupport();
+		return {
+			supported: false,
+			reason: 'Job Object-only execution is not accepted for untrusted Tier 3 extensions; AppContainer isolation is required'
+		};
 	}
 
-	// Uses the same buildLaunchCommand as WindowsJobObjectAppContainerLauncher
+	protected async buildLaunchCommand(): Promise<{
+		command: string;
+		args: string[];
+		env: Record<string, string>;
+		options: SpawnOptions;
+	}> {
+		throw new Error('Job Object-only Tier 3 extension execution is disabled because it does not provide AppContainer isolation.');
+	}
 }
 
 /**

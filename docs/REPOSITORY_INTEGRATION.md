@@ -5,45 +5,30 @@
 **Main first parent:** `e738495e7462756b0020bee0a0c231b12f8ca1b5`
 **Release-candidate second parent:** `6c8b838ed08bf86846189fce65264a90e5ed9d76`
 
-## Why this migration exists
+## Tree reconciliation
 
-The published `main` and `release-candidate/phase17-18-20261206` refs have unrelated Git histories. GitHub's compare endpoint reports no common ancestor, so a normal feature-branch PR cannot represent the migration.
+The published branches had unrelated histories. The release-candidate implementation is the active product baseline. Obsolete main-only React/server TypeScript files are not copied into the active tree because they target old store, provider and workspace contracts and failed typecheck when combined with the newer source. Their complete history remains preserved as the first parent. Selected non-code configuration, docs, samples and the branding asset are retained.
 
-At the inspected refs:
+The old `code-oss` gitlink is not copied because the release-candidate already contains the Code-OSS-derived source under `desktop/`.
 
-| Inventory | `main` | Release candidate |
-|---|---:|---:|
-| Tracked blobs | 152 | 8,888 |
+## Security changes in this integration
 
-The trees contain 61 shared file paths: 1 identical and 60 with different contents. There are 91 blob paths only on `main`, plus a Code-OSS gitlink. The release-candidate tree contains 8,827 blob paths not present on `main`.
+- Sandbox launchers pass a minimal OS bootstrap environment plus explicit sandbox variables; they do not inherit the host environment wholesale.
+- Linux bubblewrap clears inherited environment and does not re-share the host network namespace.
+- macOS Seatbelt no longer grants unrestricted network outbound access to Tier 3 extensions.
+- Windows AppContainer support fails closed if the native launcher is absent or invalid.
+- Job Object-only execution is rejected for untrusted Tier 3; a Job Object is not an AppContainer isolation boundary.
 
-## Integration strategy
+## Windows AppContainer status
 
-This branch is based on a two-parent Git commit:
+The Rust/C++ launcher files described in local Prompt 19.3/19.4 reports were not present on the published branch at integration time. Windows Tier 3 remains unavailable until native source is published, built by CI and exercised in a real Windows runtime isolation test. A green source-presence check is not runtime certification.
 
-1. First parent: the existing `main` tip. This establishes a valid PR base and preserves the current default-branch history.
-2. Second parent: the existing release-candidate tip. This preserves that branch's full implementation history.
-3. Resulting tree: use the release-candidate version for shared paths, retain every main-only file and the main-only `code-oss` gitlink, and add this migration record and CI workflow.
+## Remaining release gates
 
-No branch is force-pushed or deleted. `main` remains the default branch until the PR is reviewed and merged.
+- CI: clean install, typecheck, production build, tests, dependency audit.
+- Windows extension security tests and native launcher compilation.
+- Linux and macOS sandbox runtime verification.
+- A real Code-OSS/Gulp desktop build. The existing packaging script can fall back to React `dist/index.html` if `desktop/out/main.js` is absent.
+- Replace the placeholder release workflow before making a public release.
 
-## What this does and does not certify
-
-This is a source-control consolidation, not a release certification. The CI workflow is extended to run on integration and release-candidate pushes, runs the Linux repository verification, and runs the extension-security suite on Windows.
-
-The latest Prompt 19.3/19.4 work described in local reports was not present in the published release-candidate tree when this integration was prepared. In particular, the reported Rust/C++ native launcher source and updated 392-test security suite were not available at the published branch paths. This PR therefore does **not** claim those local changes are included or verified.
-
-The Windows native launcher job is conditional on `src/extensions/security/native/Cargo.toml` being committed. Windows Tier 3 AppContainer isolation remains unverified until that source is published, the job builds it, and a real Windows runtime test demonstrates the isolation boundary. Job Objects alone are not equivalent to AppContainer.
-
-## Known follow-up gates
-
-- Publish and review the latest local Prompt 19 security changes.
-- Confirm the exact test inventory and skipped-test treatment from the committed tree.
-- Build and execute the Windows native launcher on a Windows runner.
-- Verify Linux and macOS sandbox runtime behavior on their supported runners.
-- Verify that the packaged desktop release actually launches the Code-OSS workbench. The current packaging code can fall back to the React `dist/index.html` if `desktop/out/main.js` is absent.
-- Review the legacy Code-OSS gitlink and one-off fix scripts retained from `main`; clean them up only in separately reviewed commits.
-
-## No cloud or billing mutations
-
-This migration changes GitHub source-control state only. It does not deploy Firebase/GCP resources, modify cloud data, enable paid billing, or publish a product release.
+This integration changes GitHub source only; it does not deploy Firebase/GCP, modify cloud data, enable paid billing, or publish a release.

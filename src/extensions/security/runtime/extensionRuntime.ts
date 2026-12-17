@@ -408,7 +408,7 @@ function blockDangerousGlobals(): void {
 				children: [],
 				paths: [],
 				require: require
-			} as NodeModule;
+			} as unknown as NodeModule;
 		} catch {
 			// Module not loaded yet
 		}

@@ -36,6 +36,7 @@
     "@anthropic-ai/sdk": "^0.131.0",
     "@google-cloud/firestore": "^9.4.0",
     "@google/genai": "^2.4.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@monaco-editor/loader": "^1.7.0",
     "@monaco-editor/react": "^4.7.0",
     "@stripe/stripe-js": "^10.0.0",
