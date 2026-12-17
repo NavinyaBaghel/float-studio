@@ -5,8 +5,8 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { NetworkBroker } from '../../src/extensions/security/networkBroker.js';
-import { CapabilityGrant, CapabilityScope, BrokerResult } from '../../src/extensions/security/extensionSecurityTypes.js';
+import { NetworkBroker } from '../../../src/extensions/security/networkBroker.js';
+import { CapabilityGrant, CapabilityScope, BrokerResult } from '../../../src/extensions/security/extensionSecurityTypes.js';
 
 describe('NetworkBroker', () => {
 	let broker: NetworkBroker;

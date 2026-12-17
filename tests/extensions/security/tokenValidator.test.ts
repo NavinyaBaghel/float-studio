@@ -12,8 +12,8 @@ import {
 	generateNonce,
 	rotateSigningKey,
 	getKeyVersion
-} from '../../src/extensions/security/tokenValidator.js';
-import { CapabilityGrant } from '../../src/extensions/security/extensionSecurityTypes.js';
+} from '../../../src/extensions/security/tokenValidator.js';
+import { CapabilityGrant } from '../../../src/extensions/security/extensionSecurityTypes.js';
 
 describe('TokenValidator', () => {
 	const grant: CapabilityGrant = {

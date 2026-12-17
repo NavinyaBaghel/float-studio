@@ -12,14 +12,14 @@ import {
 	isPathGranted,
 	isHostGranted,
 	validateAgainstSchema
-} from '../../src/extensions/security/capabilities.js';
+} from '../../../src/extensions/security/capabilities.js';
 import {
 	validateCapabilityToken,
 	createCapabilityToken,
 	revokeGrant,
 	generateNonce
-} from '../../src/extensions/security/tokenValidator.js';
-import { CapabilityGrant, CapabilityScope } from '../../src/extensions/security/extensionSecurityTypes.js';
+} from '../../../src/extensions/security/tokenValidator.js';
+import { CapabilityGrant, CapabilityScope } from '../../../src/extensions/security/extensionSecurityTypes.js';
 
 describe('Capability Definitions', () => {
 	it('should have all required built-in capabilities', () => {

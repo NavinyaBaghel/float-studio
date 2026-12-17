@@ -8,12 +8,13 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { promises as fs } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { createHash } from 'node:crypto';
 import {
 	FloatExtensionSecurityPlatform,
 	FileAuditLogger
-} from '../../src/extensions/security/floatExtensionPlatform.js';
-import { ExtensionTrustTier } from '../../src/extensions/security/extensionSecurityTypes.js';
-import { revokeGrant, validateCapabilityToken, createCapabilityToken } from '../../src/extensions/security/tokenValidator.js';
+} from '../../../src/extensions/security/floatExtensionPlatform.js';
+import { ExtensionTrustTier, DEFAULT_TIER3_RESOURCE_LIMITS } from '../../../src/extensions/security/extensionSecurityTypes.js';
+import { revokeGrant, validateCapabilityToken, createCapabilityToken } from '../../../src/extensions/security/tokenValidator.js';
 
 describe('Extension Lifecycle and Recovery', () => {
 	let platform: FloatExtensionSecurityPlatform;
@@ -78,7 +79,6 @@ describe('Extension Lifecycle and Recovery', () => {
 			expect(platform.getActiveExtensions()).not.toContain('test.ext');
 
 			// Grants should be revoked
-			const { validateCapabilityToken } = await import('../../src/extensions/security/tokenValidator.js');
 			const token = createCapabilityToken({
 				capability: 'fs.read',
 				extensionId: 'test.ext',
@@ -177,7 +177,7 @@ describe('Extension Lifecycle and Recovery', () => {
 				capabilities: { 'fs.read': { justification: 'Read files' } }
 			};
 
-			const manifestHash = require('node:crypto').createHash('sha256').update(JSON.stringify(manifest)).digest('hex');
+			const manifestHash = createHash('sha256').update(JSON.stringify(manifest)).digest('hex');
 
 			const metadataPath = resolve(testConfig, 'extensions', 'test.ext', 'metadata.json');
 			await fs.mkdir(resolve(testConfig, 'extensions', 'test.ext'), { recursive: true });
@@ -190,12 +190,12 @@ describe('Extension Lifecycle and Recovery', () => {
 
 			// Simulate restart - verify hash matches
 			const loaded = JSON.parse(await fs.readFile(metadataPath, 'utf8'));
-			const currentHash = require('node:crypto').createHash('sha256').update(JSON.stringify(manifest)).digest('hex');
+			const currentHash = createHash('sha256').update(JSON.stringify(manifest)).digest('hex');
 			expect(loaded.manifestHash).toBe(currentHash);
 
 			// Tampered manifest should not match
 			const tamperedManifest = { ...manifest, version: '2.0.0' };
-			const tamperedHash = require('node:crypto').createHash('sha256').update(JSON.stringify(tamperedManifest)).digest('hex');
+			const tamperedHash = createHash('sha256').update(JSON.stringify(tamperedManifest)).digest('hex');
 			expect(tamperedHash).not.toBe(loaded.manifestHash);
 		});
 	});
@@ -310,27 +310,22 @@ describe('Credential Isolation', () => {
 
 describe('Process Limits Enforcement', () => {
 	it('should enforce maxProcesses = 1 in resource limits', () => {
-		const { DEFAULT_TIER3_RESOURCE_LIMITS } = require('../../src/extensions/security/extensionSecurityTypes.js');
 		expect(DEFAULT_TIER3_RESOURCE_LIMITS.maxProcesses).toBe(1);
 	});
 
 	it('should enforce memory limit', () => {
-		const { DEFAULT_TIER3_RESOURCE_LIMITS } = require('../../src/extensions/security/extensionSecurityTypes.js');
 		expect(DEFAULT_TIER3_RESOURCE_LIMITS.memoryMaxBytes).toBe(512 * 1024 * 1024);
 	});
 
 	it('should enforce CPU quota', () => {
-		const { DEFAULT_TIER3_RESOURCE_LIMITS } = require('../../src/extensions/security/extensionSecurityTypes.js');
 		expect(DEFAULT_TIER3_RESOURCE_LIMITS.cpuQuota).toBe(0.5);
 	});
 
 	it('should enforce file descriptor limit', () => {
-		const { DEFAULT_TIER3_RESOURCE_LIMITS } = require('../../src/extensions/security/extensionSecurityTypes.js');
 		expect(DEFAULT_TIER3_RESOURCE_LIMITS.maxFileDescriptors).toBe(64);
 	});
 
 	it('should have zero GPU memory by default', () => {
-		const { DEFAULT_TIER3_RESOURCE_LIMITS } = require('../../src/extensions/security/extensionSecurityTypes.js');
 		expect(DEFAULT_TIER3_RESOURCE_LIMITS.gpuMemoryMaxBytes).toBe(0);
 	});
 });

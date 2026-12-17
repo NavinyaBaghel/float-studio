@@ -5,8 +5,8 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { validateAgainstSchema } from '../../src/extensions/security/capabilities.js';
-import { getCapabilityDefinition } from '../../src/extensions/security/capabilities.js';
+import { validateAgainstSchema } from '../../../src/extensions/security/capabilities.js';
+import { getCapabilityDefinition } from '../../../src/extensions/security/capabilities.js';
 
 describe('RPC Message Validation', () => {
 	describe('Capability Request Schema', () => {

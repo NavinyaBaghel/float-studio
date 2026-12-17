@@ -12,8 +12,9 @@ import { tmpdir } from 'node:os';
 import {
 	FloatExtensionSecurityPlatform,
 	FileAuditLogger
-} from '../../src/extensions/security/floatExtensionPlatform.js';
-import { ExtensionSecurityManifest, ExtensionTrustTier } from '../../src/extensions/security/extensionSecurityTypes.js';
+} from '../../../src/extensions/security/floatExtensionPlatform.js';
+import { ExtensionSecurityManifest, ExtensionTrustTier, DEFAULT_TIER3_RESOURCE_LIMITS } from '../../../src/extensions/security/extensionSecurityTypes.js';
+import { createCapabilityToken } from '../../../src/extensions/security/tokenValidator.js';
 
 describe('FloatExtensionSecurityPlatform', () => {
 	let platform: FloatExtensionSecurityPlatform;
@@ -164,7 +165,6 @@ describe('FloatExtensionSecurityPlatform', () => {
 		it('should create capability tokens for grants', () => {
 			// This is tested more thoroughly in tokenValidator tests
 			// Here we verify the platform can create tokens
-			const { createCapabilityToken } = await import('../../src/extensions/security/tokenValidator.js');
 			const grant = {
 				capability: 'fs.read',
 				extensionId: 'test.ext',
@@ -181,7 +181,6 @@ describe('FloatExtensionSecurityPlatform', () => {
 
 	describe('Resource Limits', () => {
 		it('should have default resource limits for Tier 3', () => {
-			const { DEFAULT_TIER3_RESOURCE_LIMITS } = await import('../../src/extensions/security/extensionSecurityTypes.js');
 			expect(DEFAULT_TIER3_RESOURCE_LIMITS.memoryMaxBytes).toBe(512 * 1024 * 1024);
 			expect(DEFAULT_TIER3_RESOURCE_LIMITS.cpuQuota).toBe(0.5);
 			expect(DEFAULT_TIER3_RESOURCE_LIMITS.maxProcesses).toBe(1);

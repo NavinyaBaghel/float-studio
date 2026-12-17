@@ -8,8 +8,8 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { promises as fs } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { FilesystemBroker } from '../../src/extensions/security/filesystemBroker.js';
-import { CapabilityGrant, CapabilityScope, BrokerResult } from '../../src/extensions/security/extensionSecurityTypes.js';
+import { FilesystemBroker } from '../../../src/extensions/security/filesystemBroker.js';
+import { CapabilityGrant, CapabilityScope, BrokerResult } from '../../../src/extensions/security/extensionSecurityTypes.js';
 
 describe('FilesystemBroker', () => {
 	let broker: FilesystemBroker;
