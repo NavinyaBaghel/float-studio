@@ -479,7 +479,6 @@ export class MacOSSandboxExecLauncher extends BaseSandboxLauncher {
 (allow process-exec (require-all (literal "${process.execPath}")))
 (allow sysctl-read)
 (allow mach-lookup (global-name "com.apple.system.logger"))
-(allow network-outbound)
 ${config.scope.paths?.map(p => `(allow file-read* (subpath "${p}"))`).join('\n') ?? ''}
 ${config.scope.paths?.filter(p => p !== 'workspace:*').map(p => `(allow file-write* (subpath "${p}"))`).join('\n') ?? ''}
 (allow file-read* (subpath "${config.globalStoragePath}"))
